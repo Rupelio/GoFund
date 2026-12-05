@@ -37,10 +37,9 @@ const routes = [
         component: () => import('../views/DashboardView.vue'),
       },
       {
-        path: 'guardiao',
-        alias: 'guardian',
-        name: 'guardian',
-        component: () => import('../views/GuardianView.vue'),
+        path: 'assistente',
+        alias: ['guardiao', 'guardian'],
+        redirect: '/',
       },
       {
         path: 'transactions',

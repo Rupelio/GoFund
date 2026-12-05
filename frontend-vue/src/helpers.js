@@ -331,6 +331,7 @@ export function normalizeBudget(b) {
     id: normalizeString(String(b?.id || createId())),
     category: normalizeCategory(String(b?.category || '')),
     limit: Number(b?.limit),
+    period: b?.period === 'weekly' ? 'weekly' : 'monthly',
     createdAt: normalizeString(String(b?.createdAt || b?.created_at || '')),
     updatedAt: normalizeString(String(b?.updatedAt || b?.updated_at || '')),
   }

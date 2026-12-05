@@ -77,10 +77,39 @@
         </div>
       </article>
 
+      <!-- App Mobile (PWA) -->
+      <article id="instalar-app" class="panel">
+        <header class="panel-head"><h2>Aplicativo no Celular (PWA)</h2></header>
+        <div class="kpi-tools">
+          <div class="info-banner kpi-info">
+            <p><strong><i class="fa-solid fa-mobile-screen-button"></i> Instale o GoFund na tela inicial do celular</strong></p>
+            <p v-if="isStandalone">Você já está usando o GoFund em modo aplicativo instalado.</p>
+            <template v-else>
+              <p><strong>No Android (Chrome):</strong> clique no botão abaixo ou abra o menu <strong>⋮</strong> do navegador e toque em <strong>"Instalar aplicativo"</strong> / <strong>"Adicionar à tela inicial"</strong>.</p>
+              <p><strong>No iPhone (Safari):</strong> abra o site no Safari, toque em <strong>Compartilhar</strong> (<i class="fa-solid fa-arrow-up-from-bracket"></i>) na barra inferior e escolha <strong>"Adicionar à Tela de Início"</strong>.</p>
+            </template>
+          </div>
+          <div v-if="!isStandalone" class="row-actions">
+            <button
+              v-if="canPromptInstall"
+              class="btn primary tiny"
+              type="button"
+              @click="handlePwaInstall"
+            >
+              <i class="fa-solid fa-download"></i> Instalar App Agora
+            </button>
+            <span v-else class="pwa-hint-text">
+              Abra o site no Chrome (Android) ou Safari (iPhone) pelo endereço HTTPS para instalar na tela inicial.
+            </span>
+          </div>
+        </div>
+      </article>
+
       <!-- Shortcuts — exact legacy HTML (line 250-252) -->
       <article class="panel"><header class="panel-head"><h2>Atalhos</h2></header>
         <div class="shortcut-list">
           <div class="shortcut-row"><kbd>N</kbd><span>Nova transação</span></div>
+          <div class="shortcut-row"><kbd>G</kbd><span>Abrir/fechar Assistente IA</span></div>
           <div class="shortcut-row"><kbd>←</kbd><span>Mês anterior</span></div>
           <div class="shortcut-row"><kbd>→</kbd><span>Próximo mês</span></div>
           <div class="shortcut-row"><kbd>/</kbd><span>Buscar</span></div>
@@ -96,11 +125,20 @@
 import { ref, computed, inject } from 'vue'
 import { useDataStore } from '../stores/data.js'
 import { useAppStore } from '../stores/app.js'
+import { usePwaInstall } from '../composables/usePwaInstall.js'
 import { defaultCategoryTypes } from '../helpers.js'
 
 const data = useDataStore()
 const app = useAppStore()
 const confirm = inject('confirm')
+const { canPromptInstall, isStandalone, installPwa } = usePwaInstall()
+
+async function handlePwaInstall() {
+  const res = await installPwa()
+  if (res === 'installed') {
+    app.showMessage('GoFund instalado com sucesso!', 'success')
+  }
+}
 
 const typeLabels = { receita: 'Receita', despesa: 'Despesa', investimento: 'Investimento', todas: 'Todas' }
 
@@ -224,5 +262,10 @@ async function deleteCategory(c) {
 
 .kpi-tools .row-actions {
   padding-top: 0;
+}
+
+.pwa-hint-text {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
 }
 </style>

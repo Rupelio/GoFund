@@ -193,10 +193,18 @@ func ValidateTransactionPayload(p TransactionPayload) (time.Time, *time.Time, Tr
 
 // ValidateBudgetPayload validates and normalises a budget payload.
 func ValidateBudgetPayload(p BudgetPayload) (BudgetPayload, error) {
+	period := NormalizeLower(p.Period)
+	if period == "" {
+		period = "monthly"
+	}
+	if period != "monthly" && period != "weekly" {
+		return BudgetPayload{}, NewValidationError("period must be monthly or weekly")
+	}
 	n := BudgetPayload{
 		ID:       NormalizeString(p.ID),
 		Category: NormalizeString(p.Category),
 		Limit:    p.Limit,
+		Period:   period,
 	}
 	if n.Category == "" {
 		return BudgetPayload{}, NewValidationError("category is required")

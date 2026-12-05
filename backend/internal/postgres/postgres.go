@@ -293,30 +293,13 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		 SET method = 'transferencia'
 		 WHERE description = 'Saldo inicial'
 		   AND method = 'outros'`,
-		// Guardian module tables (Barras de HP, Quests, e Histórico do Consultor Roberto)
-		`CREATE TABLE IF NOT EXISTS guardian_envelopes (
-			id SERIAL PRIMARY KEY,
-			user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			slug VARCHAR(64) NOT NULL,
-			name VARCHAR(120) NOT NULL,
-			limit_amount NUMERIC(10,2) NOT NULL,
-			spent_amount NUMERIC(10,2) NOT NULL DEFAULT 0,
-			reset_cycle VARCHAR(32) NOT NULL CHECK (reset_cycle IN ('weekly_friday', 'monthly_day_1')),
-			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			UNIQUE (user_id, slug)
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_guardian_envelopes_user ON guardian_envelopes (user_id)`,
-		`CREATE TABLE IF NOT EXISTS guardian_quests (
-			id SERIAL PRIMARY KEY,
-			user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			title VARCHAR(160) NOT NULL,
-			target_value NUMERIC(10,2) NOT NULL,
-			current_value NUMERIC(10,2) NOT NULL DEFAULT 0,
-			unit_type VARCHAR(16) NOT NULL CHECK (unit_type IN ('BRL', 'SHARES')),
-			unit_price_ref NUMERIC(10,2) NOT NULL DEFAULT 1.00,
-			UNIQUE (user_id, title)
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_guardian_quests_user ON guardian_quests (user_id)`,
+		// Budget period support (monthly or weekly)
+		`ALTER TABLE budgets ADD COLUMN IF NOT EXISTS period TEXT NOT NULL DEFAULT 'monthly'`,
+		`DO $$ BEGIN
+			ALTER TABLE budgets DROP CONSTRAINT IF EXISTS budgets_period_check;
+			ALTER TABLE budgets ADD CONSTRAINT budgets_period_check CHECK (period IN ('monthly', 'weekly'));
+		END $$`,
+		// Financial Assistant tables (chat, impulse savings linked to real goals, AI settings)
 		`CREATE TABLE IF NOT EXISTS guardian_impulse_logs (
 			id SERIAL PRIMARY KEY,
 			user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -328,28 +311,23 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 			user_decision VARCHAR(16) NOT NULL DEFAULT 'PENDING' CHECK (user_decision IN ('SAVED', 'SPENT', 'PENDING')),
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+		`ALTER TABLE guardian_impulse_logs ADD COLUMN IF NOT EXISTS goal_id UUID REFERENCES goals(id) ON DELETE SET NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_guardian_impulse_logs_user_created ON guardian_impulse_logs (user_id, created_at DESC)`,
-		// Auto-seed default guardian envelopes for existing users if not present
-		`INSERT INTO guardian_envelopes (user_id, slug, name, limit_amount, spent_amount, reset_cycle, updated_at)
-		 SELECT u.id, v.slug, v.name, v.limit_amount, 0.00, v.reset_cycle, NOW()
-		 FROM users u
-		 CROSS JOIN (VALUES
-			('lazer_semanal', 'HP Lazer da Semana', 100.00::numeric(10,2), 'weekly_friday'),
-			('vr_mercado', 'Escudo Vale-Refeição', 600.00::numeric(10,2), 'monthly_day_1'),
-			('casa_combustivel', 'Casa, Farmácia & Gasolina', 400.00::numeric(10,2), 'monthly_day_1'),
-			('piso_cartao', 'Piso Fixo do Cartão', 634.67::numeric(10,2), 'monthly_day_1')
-		 ) AS v(slug, name, limit_amount, reset_cycle)
-		 ON CONFLICT (user_id, slug) DO NOTHING`,
-		// Auto-seed default guardian quests for existing users if not present
-		`INSERT INTO guardian_quests (user_id, title, target_value, current_value, unit_type, unit_price_ref)
-		 SELECT u.id, v.title, v.target_value, v.current_value, v.unit_type, v.unit_price_ref
-		 FROM users u
-		 CROSS JOIN (VALUES
-			('Anel Solitário Pedra Verde', 350.00::numeric(10,2), 0.00::numeric(10,2), 'BRL', 1.00::numeric(10,2)),
-			('Meta 50 Cotas de FIIs', 50.00::numeric(10,2), 21.00::numeric(10,2), 'SHARES', 8.05::numeric(10,2)),
-			('Cofrinho Meli+ 120% CDI', 10000.00::numeric(10,2), 200.00::numeric(10,2), 'BRL', 1.00::numeric(10,2))
-		 ) AS v(title, target_value, current_value, unit_type, unit_price_ref)
-		 ON CONFLICT (user_id, title) DO NOTHING`,
+		`CREATE TABLE IF NOT EXISTS assistant_messages (
+			id SERIAL PRIMARY KEY,
+			user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+			content TEXT NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_assistant_messages_user_created ON assistant_messages (user_id, created_at DESC, id DESC)`,
+		`CREATE TABLE IF NOT EXISTS assistant_settings (
+			user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+			provider TEXT NOT NULL DEFAULT 'gemini' CHECK (provider IN ('gemini', 'openai', 'groq', 'openrouter')),
+			model TEXT NOT NULL DEFAULT '',
+			api_key TEXT NOT NULL DEFAULT '',
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
 	)
 }
 

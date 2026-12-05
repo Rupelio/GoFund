@@ -129,12 +129,14 @@ type BudgetPayload struct {
 	ID       string  `json:"id,omitempty"`
 	Category string  `json:"category"`
 	Limit    float64 `json:"limit"`
+	Period   string  `json:"period,omitempty"`
 }
 
 type BudgetDTO struct {
 	ID        string  `json:"id"`
 	Category  string  `json:"category"`
 	Limit     float64 `json:"limit"`
+	Period    string  `json:"period"`
 	CreatedAt string  `json:"createdAt"`
 	UpdatedAt string  `json:"updatedAt"`
 }

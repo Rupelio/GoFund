@@ -1,12 +1,11 @@
-const CACHE_NAME = "gofund-v16";
+const CACHE_NAME = "gofund-pwa-v19";
 const ASSETS = [
   "/",
   "/index.html",
-  "/legacy/index.html",
-  "/legacy/styles.css?v=17",
-  "/legacy/app.js?v=17",
   "/manifest.json",
-  "/legacy/manifest.json"
+  "/favicon.svg",
+  "/pwa-192x192.png",
+  "/pwa-512x512.png"
 ];
 
 self.addEventListener("install", (event) => {
@@ -31,11 +30,28 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   if (event.request.url.includes("/api/")) return;
 
+  if (event.request.mode === "navigate") {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const responseClone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone));
+          }
+          return response;
+        })
+        .catch(() => caches.match("/index.html"))
+    );
+    return;
+  }
+
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        const responseClone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone));
+        if (response && response.status === 200) {
+          const responseClone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone));
+        }
         return response;
       })
       .catch(() => caches.match(event.request))

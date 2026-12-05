@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -17,23 +16,75 @@ import (
 
 type GuardianHandler struct {
 	svc          *guardian.Service
-	webhookToken string
 	queryTimeout time.Duration
 }
 
-func NewGuardianHandler(svc *guardian.Service, webhookToken string, queryTimeout time.Duration) *GuardianHandler {
+func NewGuardianHandler(svc *guardian.Service, queryTimeout time.Duration) *GuardianHandler {
 	if queryTimeout <= 0 {
 		queryTimeout = 10 * time.Second
 	}
 	return &GuardianHandler{
 		svc:          svc,
-		webhookToken: strings.TrimSpace(webhookToken),
 		queryTimeout: queryTimeout,
 	}
 }
 
-// Dashboard handles GET /api/guardian/dashboard.
-func (h *GuardianHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
+// Overview handles GET /api/assistant/overview (and legacy GET /api/guardian/dashboard).
+func (h *GuardianHandler) Overview(w http.ResponseWriter, r *http.Request) {
+	user, ok := MustCurrentUser(w, r)
+	if !ok {
+		return
+	}
+
+	timeout := h.queryTimeout
+	if timeout < 10*time.Second {
+		timeout = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+
+	dto, err := h.svc.GetOverview(ctx, user.ID, time.Now())
+	if err != nil {
+		slog.Error("assistant overview failed", "error", err, "user_id", user.ID)
+		WriteError(w, http.StatusInternalServerError, "could not load assistant overview")
+		return
+	}
+
+	WriteJSON(w, http.StatusOK, dto)
+}
+
+// Chat handles POST /api/assistant/chat.
+func (h *GuardianHandler) Chat(w http.ResponseWriter, r *http.Request) {
+	user, ok := MustCurrentUser(w, r)
+	if !ok {
+		return
+	}
+
+	var payload domain.AssistantChatPayload
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
+	defer cancel()
+
+	res, err := h.svc.Chat(ctx, user.ID, payload, time.Now())
+	if err != nil {
+		if strings.Contains(err.Error(), "required") {
+			WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		slog.Error("assistant chat failed", "error", err, "user_id", user.ID)
+		WriteError(w, http.StatusInternalServerError, "could not process assistant chat")
+		return
+	}
+
+	WriteJSON(w, http.StatusOK, res)
+}
+
+// ClearChat handles DELETE /api/assistant/chat.
+func (h *GuardianHandler) ClearChat(w http.ResponseWriter, r *http.Request) {
 	user, ok := MustCurrentUser(w, r)
 	if !ok {
 		return
@@ -42,17 +93,62 @@ func (h *GuardianHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), h.queryTimeout)
 	defer cancel()
 
-	dto, err := h.svc.GetDashboard(ctx, user.ID, time.Now())
-	if err != nil {
-		slog.Error("guardian dashboard failed", "error", err, "user_id", user.ID)
-		WriteError(w, http.StatusInternalServerError, "could not load guardian dashboard")
+	if err := h.svc.ClearChat(ctx, user.ID); err != nil {
+		slog.Error("assistant clear chat failed", "error", err, "user_id", user.ID)
+		WriteError(w, http.StatusInternalServerError, "could not clear chat history")
 		return
 	}
 
-	WriteJSON(w, http.StatusOK, dto)
+	w.WriteHeader(http.StatusNoContent)
 }
 
-// EvaluateSpend handles POST /api/guardian/evaluate-spend.
+// UpdateSettings handles PUT /api/assistant/settings.
+func (h *GuardianHandler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
+	user, ok := MustCurrentUser(w, r)
+	if !ok {
+		return
+	}
+
+	var payload domain.UpdateAssistantSettingsPayload
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), h.queryTimeout)
+	defer cancel()
+
+	status, err := h.svc.UpdateSettings(ctx, user.ID, payload)
+	if err != nil {
+		slog.Error("assistant update settings failed", "error", err, "user_id", user.ID)
+		WriteError(w, http.StatusInternalServerError, "could not update AI settings")
+		return
+	}
+
+	WriteJSON(w, http.StatusOK, status)
+}
+
+// TestSettings handles POST /api/assistant/settings/test.
+func (h *GuardianHandler) TestSettings(w http.ResponseWriter, r *http.Request) {
+	user, ok := MustCurrentUser(w, r)
+	if !ok {
+		return
+	}
+
+	var payload domain.UpdateAssistantSettingsPayload
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+
+	res := h.svc.TestSettings(ctx, user.ID, payload)
+	WriteJSON(w, http.StatusOK, res)
+}
+
+// EvaluateSpend handles POST /api/assistant/evaluate-spend (and legacy POST /api/guardian/evaluate-spend).
 func (h *GuardianHandler) EvaluateSpend(w http.ResponseWriter, r *http.Request) {
 	user, ok := MustCurrentUser(w, r)
 	if !ok {
@@ -65,12 +161,7 @@ func (h *GuardianHandler) EvaluateSpend(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Give AI call enough timeout (at least 15s)
-	timeout := h.queryTimeout
-	if timeout < 15*time.Second {
-		timeout = 15 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 
 	res, err := h.svc.EvaluateSpend(ctx, user.ID, payload, time.Now())
@@ -79,7 +170,7 @@ func (h *GuardianHandler) EvaluateSpend(w http.ResponseWriter, r *http.Request) 
 			WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		slog.Error("guardian evaluate-spend failed", "error", err, "user_id", user.ID)
+		slog.Error("assistant evaluate-spend failed", "error", err, "user_id", user.ID)
 		WriteError(w, http.StatusInternalServerError, "could not evaluate spend")
 		return
 	}
@@ -87,7 +178,7 @@ func (h *GuardianHandler) EvaluateSpend(w http.ResponseWriter, r *http.Request) 
 	WriteJSON(w, http.StatusOK, res)
 }
 
-// ConfirmDecision handles POST /api/guardian/confirm-decision.
+// ConfirmDecision handles POST /api/assistant/confirm-decision (and legacy POST /api/guardian/confirm-decision).
 func (h *GuardianHandler) ConfirmDecision(w http.ResponseWriter, r *http.Request) {
 	user, ok := MustCurrentUser(w, r)
 	if !ok {
@@ -97,7 +188,7 @@ func (h *GuardianHandler) ConfirmDecision(w http.ResponseWriter, r *http.Request
 	var raw struct {
 		LogID    any    `json:"log_id"`
 		Decision string `json:"decision"`
-		QuestID  *int64 `json:"quest_id,omitempty"`
+		GoalID   string `json:"goal_id,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
 		WriteError(w, http.StatusBadRequest, "invalid request body")
@@ -116,69 +207,19 @@ func (h *GuardianHandler) ConfirmDecision(w http.ResponseWriter, r *http.Request
 	res, err := h.svc.ConfirmDecision(ctx, user.ID, domain.ConfirmDecisionPayload{
 		LogID:    logID,
 		Decision: raw.Decision,
-		QuestID:  raw.QuestID,
-	})
+		GoalID:   raw.GoalID,
+	}, time.Now())
 	if errors.Is(err, domain.ErrNotFound) {
-		WriteError(w, http.StatusNotFound, "impulse log not found")
+		WriteError(w, http.StatusNotFound, "spend evaluation log not found")
 		return
 	}
 	if err != nil {
-		if strings.Contains(err.Error(), "must be SAVED or SPENT") || strings.Contains(err.Error(), "required") {
+		if strings.Contains(err.Error(), "must be SAVED or SPENT") || strings.Contains(err.Error(), "required") || strings.Contains(err.Error(), "goal not found") {
 			WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		slog.Error("guardian confirm-decision failed", "error", err, "user_id", user.ID)
+		slog.Error("assistant confirm-decision failed", "error", err, "user_id", user.ID)
 		WriteError(w, http.StatusInternalServerError, "could not confirm decision")
-		return
-	}
-
-	WriteJSON(w, http.StatusOK, res)
-}
-
-// QuickExpenseWebhook handles POST /api/guardian/webhook/quick-expense.
-// Authenticated via X-Guardian-Token header (or active JWT session).
-func (h *GuardianHandler) QuickExpenseWebhook(w http.ResponseWriter, r *http.Request) {
-	tokenHeader := strings.TrimSpace(r.Header.Get("X-Guardian-Token"))
-	var userID string
-
-	if v := r.Context().Value(domain.CurrentUserKey); v != nil {
-		if u, ok := v.(domain.CurrentUser); ok {
-			userID = u.ID
-		}
-	}
-
-	if userID == "" {
-		if tokenHeader == "" {
-			WriteError(w, http.StatusUnauthorized, "missing X-Guardian-Token header")
-			return
-		}
-		if h.webhookToken != "" && subtle.ConstantTimeCompare([]byte(tokenHeader), []byte(h.webhookToken)) != 1 {
-			WriteError(w, http.StatusUnauthorized, "invalid X-Guardian-Token")
-			return
-		}
-	}
-
-	var payload domain.QuickExpenseWebhookPayload
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-		WriteError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), h.queryTimeout)
-	defer cancel()
-
-	res, err := h.svc.ProcessQuickExpense(ctx, userID, payload)
-	if errors.Is(err, domain.ErrNotFound) {
-		WriteError(w, http.StatusNotFound, "target user or envelope not found")
-		return
-	}
-	if err != nil {
-		if strings.Contains(err.Error(), "required") || strings.Contains(err.Error(), "greater than 0") {
-			WriteError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		slog.Error("guardian quick-expense webhook failed", "error", err)
-		WriteError(w, http.StatusInternalServerError, "could not process quick expense")
 		return
 	}
 

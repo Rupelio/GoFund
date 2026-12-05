@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -45,8 +46,13 @@ type Config struct {
 	AppURL       string
 	AppVersion   string
 
-	// Guardian & AI Copilot (Roberto)
+	// Financial Assistant AI
 	GeminiAPIKey         string
+	OpenAIAPIKey         string
+	GroqAPIKey           string
+	OpenRouterAPIKey     string
+	AIProvider           string
+	AIModel              string
 	GuardianWebhookToken string
 }
 
@@ -88,18 +94,20 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// Load reads configuration from environment variables with sensible defaults.
+// Load reads configuration from environment variables (and .env files if present) with sensible defaults.
 func Load() Config {
+	loadDotEnvFiles(".env", "../.env")
+
 	return Config{
 		Port:                envOrDefault("PORT", "8080"),
 		DatabaseURL:         envOrDefault("DATABASE_URL", "postgres://finance:finance@localhost:5432/finance?sslmode=disable"),
 		JWTSecret:           envOrDefault("JWT_SECRET", "change-me-in-production"),
 		TokenTTL:            durationEnvOrDefault("TOKEN_TTL", 72*time.Hour),
 		ReadTimeout:         durationEnvOrDefault("READ_TIMEOUT", 10*time.Second),
-		WriteTimeout:        durationEnvOrDefault("WRITE_TIMEOUT", 15*time.Second),
+		WriteTimeout:        durationEnvOrDefault("WRITE_TIMEOUT", 35*time.Second),
 		IdleTimeout:         durationEnvOrDefault("IDLE_TIMEOUT", 45*time.Second),
 		ShutdownTimeout:     durationEnvOrDefault("SHUTDOWN_TIMEOUT", 8*time.Second),
-		RequestTimeout:      durationEnvOrDefault("REQUEST_TIMEOUT", 15*time.Second),
+		RequestTimeout:      durationEnvOrDefault("REQUEST_TIMEOUT", 32*time.Second),
 		DBQueryTimeout:      durationEnvOrDefault("DB_QUERY_TIMEOUT", 5*time.Second),
 		DBConnectRetries:    intEnvOrDefault("DB_CONNECT_RETRIES", 20),
 		DBConnectRetryDelay: durationEnvOrDefault("DB_CONNECT_RETRY_DELAY", 2*time.Second),
@@ -116,6 +124,11 @@ func Load() Config {
 		AppVersion:   envOrDefault("APP_VERSION", "dev"),
 
 		GeminiAPIKey:         envOrDefault("GEMINI_API_KEY", ""),
+		OpenAIAPIKey:         envOrDefault("OPENAI_API_KEY", ""),
+		GroqAPIKey:           envOrDefault("GROQ_API_KEY", ""),
+		OpenRouterAPIKey:     envOrDefault("OPENROUTER_API_KEY", ""),
+		AIProvider:           envOrDefault("AI_PROVIDER", ""),
+		AIModel:              envOrDefault("AI_MODEL", ""),
 		GuardianWebhookToken: envOrDefault("GUARDIAN_WEBHOOK_TOKEN", "gofund-guardian-secret"),
 	}
 }
@@ -192,4 +205,32 @@ func csvEnvOrDefault(key, fallback string) []string {
 		return []string{"*"}
 	}
 	return output
+}
+
+func loadDotEnvFiles(paths ...string) {
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		scanner := bufio.NewScanner(f)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			line = strings.TrimPrefix(line, "export ")
+			idx := strings.IndexByte(line, '=')
+			if idx <= 0 {
+				continue
+			}
+			key := strings.TrimSpace(line[:idx])
+			val := strings.TrimSpace(line[idx+1:])
+			val = strings.Trim(val, `"'`)
+			if key != "" && os.Getenv(key) == "" {
+				_ = os.Setenv(key, val)
+			}
+		}
+		_ = f.Close()
+	}
 }

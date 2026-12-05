@@ -1,96 +1,111 @@
 package guardian
 
 import (
+	"context"
+	"strings"
 	"testing"
-	"time"
 
+	"gestao/backend/internal/config"
 	"gestao/backend/internal/domain"
+	"gestao/backend/internal/postgres"
 )
 
-func TestClassifyQuickExpense(t *testing.T) {
-	cases := []struct {
-		title string
-		want  string
-	}{
-		{"99Food Hambúrguer", "lazer_semanal"},
-		{"iFood Pedido", "lazer_semanal"},
-		{"Steam Jogo RPG", "lazer_semanal"},
-		{"Supermercado Festival", "vr_mercado"},
-		{"Angeloni Curitiba", "vr_mercado"},
-		{"Posto Ipiranga Gasolina", "casa_combustivel"},
-		{"Farmacias Nissei", "casa_combustivel"},
-		{"Fatura Assinatura Piso", "piso_cartao"},
+func TestBudgetStatusComputation(t *testing.T) {
+	b := domain.AssistantBudgetStatusDTO{
+		Category:    "Alimentação",
+		Period:      "monthly",
+		LimitAmount: 1000,
+		SpentAmount: 500,
+	}
+	b.ComputeStatus()
+	if b.UsedPercentage != 50 || b.Status != "green" || b.RemainingAmount != 500 {
+		t.Fatalf("expected 50%% green 500 remaining, got %.1f%% %s %.2f", b.UsedPercentage, b.Status, b.RemainingAmount)
 	}
 
-	for _, tc := range cases {
-		got := ClassifyQuickExpense(tc.title)
-		if got != tc.want {
-			t.Errorf("ClassifyQuickExpense(%q) = %q, want %q", tc.title, got, tc.want)
-		}
-	}
-}
-
-func TestComputeEnvelopeHP(t *testing.T) {
-	env := domain.GuardianEnvelopeDTO{
-		LimitAmount: 100,
-		SpentAmount: 30,
-	}
-	env.ComputeEnvelopeHP()
-	if env.HPPercentage != 70 || env.Status != "green" {
-		t.Fatalf("expected 70%% green, got %.2f%% %s", env.HPPercentage, env.Status)
+	b.SpentAmount = 750
+	b.ComputeStatus()
+	if b.UsedPercentage != 75 || b.Status != "yellow" {
+		t.Fatalf("expected 75%% yellow, got %.1f%% %s", b.UsedPercentage, b.Status)
 	}
 
-	env.SpentAmount = 60
-	env.ComputeEnvelopeHP()
-	if env.HPPercentage != 40 || env.Status != "yellow" {
-		t.Fatalf("expected 40%% yellow, got %.2f%% %s", env.HPPercentage, env.Status)
-	}
-
-	env.SpentAmount = 85
-	env.ComputeEnvelopeHP()
-	if env.HPPercentage != 15 || env.Status != "red" {
-		t.Fatalf("expected 15%% red, got %.2f%% %s", env.HPPercentage, env.Status)
+	b.SpentAmount = 950
+	b.ComputeStatus()
+	if b.UsedPercentage != 95 || b.Status != "red" {
+		t.Fatalf("expected 95%% red, got %.1f%% %s", b.UsedPercentage, b.Status)
 	}
 }
 
-func TestBuildPaydayChecklist(t *testing.T) {
-	loc := time.FixedZone("BRT", -3*3600)
-
-	dvet := BuildPaydayChecklist(time.Date(2026, 11, 2, 10, 0, 0, 0, loc))
-	if dvet.ActiveCycle.ID != "ciclo_dvet" {
-		t.Errorf("day 2 expected ciclo_dvet, got %s", dvet.ActiveCycle.ID)
+func TestResolveCredentialsFallbackAndServer(t *testing.T) {
+	svcLocal := NewService(nil, config.Config{}, nil)
+	credsLocal := svcLocal.resolveCredentials(context.Background(), "")
+	if credsLocal.Source != "local" || credsLocal.APIKey != "" {
+		t.Fatalf("expected local source without key, got %+v", credsLocal)
 	}
 
-	auditop := BuildPaydayChecklist(time.Date(2026, 11, 9, 10, 0, 0, 0, loc))
-	if auditop.ActiveCycle.ID != "ciclo_auditop" {
-		t.Errorf("day 9 expected ciclo_auditop, got %s", auditop.ActiveCycle.ID)
-	}
-
-	pucpr := BuildPaydayChecklist(time.Date(2026, 11, 13, 10, 0, 0, 0, loc))
-	if pucpr.ActiveCycle.ID != "ciclo_pucpr" {
-		t.Errorf("day 13 expected ciclo_pucpr, got %s", pucpr.ActiveCycle.ID)
+	svcGroq := NewService(nil, config.Config{GroqAPIKey: "gsk_test_12345678"}, nil)
+	credsGroq := svcGroq.resolveCredentials(context.Background(), "")
+	if credsGroq.Source != "server" || credsGroq.Provider != ProviderGroq {
+		t.Fatalf("expected server groq credentials, got %+v", credsGroq)
 	}
 }
 
-func TestEvaluateWithLocalRoberto(t *testing.T) {
-	loc := time.FixedZone("BRT", -3*3600)
-	// Monday (2026-11-09 is Monday)
-	monday := time.Date(2026, 11, 9, 20, 0, 0, 0, loc)
-	env := domain.GuardianEnvelopeDTO{
-		Slug:            "lazer_semanal",
-		Name:            "HP Lazer da Semana",
-		LimitAmount:     100,
-		SpentAmount:     0,
-		RemainingAmount: 100,
+func TestEvaluateSpendLocallyUsesRealBudgetAndGoals(t *testing.T) {
+	budget := &domain.AssistantBudgetStatusDTO{
+		Category:        "Lazer",
+		Period:          "weekly",
+		LimitAmount:     200,
+		SpentAmount:     150,
+		RemainingAmount: 50,
+		UsedPercentage:  75,
+		Status:          "yellow",
+	}
+	snap := postgres.UserFinancialSnapshot{
+		ReferenceDate: "2026-12-05",
+		Goals: []domain.AssistantGoalStatusDTO{
+			{ID: "g1", Name: "Viagem de Férias", Target: 2000, Current: 500, Remaining: 1500, ProgressPercentage: 25},
+		},
 	}
 
-	res := evaluateWithLocalRoberto("99Food Hambúrguer", 62.50, "lazer_semanal", env, monday, 8, 7, 7, 8, 0.70, 17.9)
-	if res.Verdict != "WARNING" {
-		t.Errorf("expected WARNING for weekday 99Food, got %s", res.Verdict)
+	denied := evaluateSpendLocally("Jantar fora", 100, "Lazer", budget, snap)
+	if denied.Verdict != "DENIED" {
+		t.Fatalf("expected DENIED when exceeding budget, got %s", denied.Verdict)
+	}
+	if !strings.Contains(denied.Argument, "Viagem de Férias") {
+		t.Fatalf("expected argument to reference user's real goal, got: %s", denied.Argument)
 	}
 
-	steamRes := evaluateWithLocalRoberto("Jogo Steam Elden Ring", 150.00, "lazer_semanal", env, monday, 21, 18, 17, 19, 1.68, 42.9)
-	if steamRes.Verdict != "DENIED" {
-		t.Errorf("expected DENIED for Steam game exceeding weekly envelope, got %s", steamRes.Verdict)
+	approved := evaluateSpendLocally("Café", 10, "Lazer", budget, snap)
+	if approved.Verdict != "WARNING" {
+		// 150+10 = 160 / 200 = 80% -> WARNING
+		t.Fatalf("expected WARNING at 80%% usage, got %s", approved.Verdict)
+	}
+}
+
+func TestBuildLocalAnalyticalReplyUsesRealData(t *testing.T) {
+	snap := postgres.UserFinancialSnapshot{
+		ReferenceDate: "2026-12-05",
+		Summary: domain.AssistantFinancialSummaryDTO{
+			MonthIncome:          5000,
+			MonthExpense:         2200,
+			MonthBalance:         2800,
+			TotalAccountsBalance: 4100,
+		},
+		Goals: []domain.AssistantGoalStatusDTO{
+			{ID: "g1", Name: "Reserva de Emergência", Target: 10000, Current: 3500, Remaining: 6500, ProgressPercentage: 35},
+		},
+	}
+
+	reply := buildLocalAnalyticalReply("Como estão minhas metas?", snap)
+	if !strings.Contains(reply, "Reserva de Emergência") {
+		t.Fatalf("expected reply to contain real goal name, got: %s", reply)
+	}
+}
+
+func TestFormatBRL(t *testing.T) {
+	if got := formatBRL(1234.56); got != "R$ 1.234,56" {
+		t.Fatalf("expected R$ 1.234,56, got %s", got)
+	}
+	if got := formatBRL(42.5); got != "R$ 42,50" {
+		t.Fatalf("expected R$ 42,50, got %s", got)
 	}
 }

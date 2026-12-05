@@ -10,197 +10,375 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
+	"gestao/backend/internal/config"
 	"gestao/backend/internal/domain"
 	"gestao/backend/internal/postgres"
 )
 
-const geminiEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+const (
+	ProviderGemini     = "gemini"
+	ProviderGroq       = "groq"
+	ProviderOpenAI     = "openai"
+	ProviderOpenRouter = "openrouter"
+)
+
+type ServerAIConfig struct {
+	Provider         string
+	Model            string
+	GeminiAPIKey     string
+	OpenAIAPIKey     string
+	GroqAPIKey       string
+	OpenRouterAPIKey string
+}
+
+type resolvedAICredentials struct {
+	Provider   string
+	Model      string
+	APIKey     string
+	Source     string // "user", "server", "local"
+	HasUserKey bool
+	KeyPreview string
+}
 
 type Service struct {
-	repo         *postgres.GuardianRepo
-	geminiAPIKey string
-	httpClient   *http.Client
+	repo       *postgres.GuardianRepo
+	serverAI   ServerAIConfig
+	httpClient *http.Client
 }
 
-func NewService(repo *postgres.GuardianRepo, geminiAPIKey string, httpClient *http.Client) *Service {
+func NewService(
+	repo *postgres.GuardianRepo,
+	cfg config.Config,
+	httpClient *http.Client,
+) *Service {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 12 * time.Second}
+		httpClient = &http.Client{Timeout: 25 * time.Second}
 	}
 	return &Service{
-		repo:         repo,
-		geminiAPIKey: strings.TrimSpace(geminiAPIKey),
-		httpClient:   httpClient,
+		repo: repo,
+		serverAI: ServerAIConfig{
+			Provider:         strings.ToLower(strings.TrimSpace(cfg.AIProvider)),
+			Model:            strings.TrimSpace(cfg.AIModel),
+			GeminiAPIKey:     strings.TrimSpace(cfg.GeminiAPIKey),
+			OpenAIAPIKey:     strings.TrimSpace(cfg.OpenAIAPIKey),
+			GroqAPIKey:       strings.TrimSpace(cfg.GroqAPIKey),
+			OpenRouterAPIKey: strings.TrimSpace(cfg.OpenRouterAPIKey),
+		},
+		httpClient: httpClient,
 	}
 }
 
-func (s *Service) GetDashboard(ctx context.Context, userID string, now time.Time) (domain.GuardianDashboardDTO, error) {
-	if err := s.repo.EnsureSeeded(ctx, userID); err != nil {
-		return domain.GuardianDashboardDTO{}, err
+func DefaultModelForProvider(provider string) string {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case ProviderGroq:
+		return "llama-3.3-70b-versatile"
+	case ProviderOpenAI:
+		return "gpt-4o-mini"
+	case ProviderOpenRouter:
+		return "google/gemini-2.0-flash-exp:free"
+	default:
+		return "gemini-2.5-flash"
 	}
-
-	envelopes, err := s.repo.ListEnvelopes(ctx, userID)
-	if err != nil {
-		return domain.GuardianDashboardDTO{}, err
-	}
-
-	quests, err := s.repo.ListQuests(ctx, userID)
-	if err != nil {
-		return domain.GuardianDashboardDTO{}, err
-	}
-
-	totalSaved, err := s.repo.GetTotalSavedMonth(ctx, userID)
-	if err != nil {
-		return domain.GuardianDashboardDTO{}, err
-	}
-
-	recentLogs, err := s.repo.ListRecentLogs(ctx, userID, 10)
-	if err != nil {
-		return domain.GuardianDashboardDTO{}, err
-	}
-
-	savedShares := math.Round((totalSaved/domain.GuardianFIIRefPrice)*100) / 100
-	savedSharesCount := int(math.Floor(totalSaved / domain.GuardianFIIRefPrice))
-	monthlyDividend := math.Round((totalSaved*domain.GuardianFIIMonthlyYield)*100) / 100
-
-	return domain.GuardianDashboardDTO{
-		Envelopes:                envelopes,
-		Quests:                   quests,
-		TotalSavedMonth:          totalSaved,
-		SavedFIIShares:           savedShares,
-		SavedFIISharesCount:      savedSharesCount,
-		EstimatedMonthlyDividend: monthlyDividend,
-		PaydayChecklist:          BuildPaydayChecklist(now),
-		RecentLogs:               recentLogs,
-	}, nil
 }
 
-func BuildPaydayChecklist(now time.Time) domain.GuardianPaydayChecklistDTO {
-	loc, err := time.LoadLocation("America/Sao_Paulo")
-	if err == nil {
-		now = now.In(loc)
+func NormalizeProvider(provider string) string {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case ProviderGemini:
+		return ProviderGemini
+	case ProviderGroq:
+		return ProviderGroq
+	case ProviderOpenAI:
+		return ProviderOpenAI
+	case ProviderOpenRouter:
+		return ProviderOpenRouter
+	default:
+		return ProviderGemini
 	}
-	day := now.Day()
+}
 
-	cycleDvet := domain.GuardianPaydayCycleDTO{
-		ID:       "ciclo_dvet",
-		Title:    "Ciclo Dvet (R$ 3.600)",
-		Subtitle: "Dia 01 a 04 — Blindagem de Custos Fixos & Semana 1",
-		DayRange: "Dia 01 a 04",
-		Income:   3600.00,
-		IsActive: day >= 1 && day <= 4,
-		Tasks: []domain.GuardianPaydayTaskDTO{
-			{
-				ID:          "dvet_luz",
-				Title:       "Pagar Luz (~R$ 207)",
-				Description: "Quitar fatura da Copel logo na entrada do ciclo.",
-				AmountLabel: "~R$ 207,00",
-				Amount:      207.00,
-			},
-			{
-				ID:          "dvet_aluguel",
-				Title:       "Separar Aluguel (R$ 2.126,14)",
-				Description: "Intocável: blindar o valor exato da moradia.",
-				AmountLabel: "R$ 2.126,14",
-				Amount:      2126.14,
-			},
-			{
-				ID:          "dvet_mei",
-				Title:       "Pagar DAS MEI (R$ 86)",
-				Description: "Manter CNPJ em dia sem multa.",
-				AmountLabel: "R$ 86,00",
-				Amount:      86.00,
-			},
-			{
-				ID:          "dvet_semana1",
-				Title:       "Separar Envelope Semana 1 (R$ 100 Lazer + R$ 100 Casa/Combustível)",
-				Description: "Abastecer a barra de HP da primeira semana do mês.",
-				AmountLabel: "R$ 200,00",
-				Amount:      200.00,
-			},
-		},
+func maskKey(key string) string {
+	k := strings.TrimSpace(key)
+	if len(k) == 0 {
+		return ""
 	}
-
-	cycleAuditop := domain.GuardianPaydayCycleDTO{
-		ID:       "ciclo_auditop",
-		Title:    "Ciclo Auditop (R$ 1.300)",
-		Subtitle: "Dia 05 a 12 — Reserva PUCPR, Envelopes & Aporte FIIs/Meli+",
-		DayRange: "Dia 05 a 12",
-		Income:   1300.00,
-		IsActive: day >= 5 && day <= 12,
-		Tasks: []domain.GuardianPaydayTaskDTO{
-			{
-				ID:          "auditop_pucpr",
-				Title:       "Isolar R$ 333 da PUCPR no Cofrinho Meli+",
-				Description: "Guardar metade da mensalidade rendendo 120% do CDI até o dia 13.",
-				AmountLabel: "R$ 333,00",
-				Amount:      333.00,
-			},
-			{
-				ID:          "auditop_claro",
-				Title:       "Reservar Claro Fibra (R$ 94,90)",
-				Description: "Garantir internet fixa sem surpresa na fatura.",
-				AmountLabel: "R$ 94,90",
-				Amount:      94.90,
-			},
-			{
-				ID:          "auditop_semanas",
-				Title:       "Abastecer Envelopes Semanas 2, 3 e 4",
-				Description: "Recarregar o HP de Lazer (R$ 100/sem) e Casa/Combustível.",
-				AmountLabel: "R$ 600,00",
-				Amount:      600.00,
-			},
-			{
-				ID:          "auditop_aporte",
-				Title:       "Aportar Sobra Limpa (70% Cofrinho Meli+ 120% CDI / 30% FIIs na XP)",
-				Description: "Comprar cotas de CPTS11, KNSC11 ou MXRF11 e fortalecer reserva.",
-				AmountLabel: "70% / 30%",
-				Amount:      272.10,
-			},
-		},
+	if len(k) <= 8 {
+		return "••••" + k[len(k)-2:]
 	}
+	return k[:4] + "••••" + k[len(k)-4:]
+}
 
-	cyclePucpr := domain.GuardianPaydayCycleDTO{
-		ID:       "ciclo_pucpr",
-		Title:    "Ciclo PUCPR (Quitação)",
-		Subtitle: "Dia 13 — Fechamento do Boleto da Faculdade",
-		DayRange: "Dia 13",
-		Income:   633.00,
-		IsActive: day >= 13,
-		Tasks: []domain.GuardianPaydayTaskDTO{
-			{
-				ID:          "pucpr_boleto",
-				Title:       "Juntar R$ 300 do Pix da mãe + R$ 333 reservados e pagar boleto PUCPR (R$ 632,78)",
-				Description: "Resgatar os R$ 333 do Cofrinho Meli+, somar ao Pix da mãe e liquidar o boleto.",
-				AmountLabel: "R$ 632,78",
-				Amount:      632.78,
-			},
-		},
-	}
-
-	cycles := []domain.GuardianPaydayCycleDTO{cycleDvet, cycleAuditop, cyclePucpr}
-	active := cyclePucpr
-	for _, c := range cycles {
-		if c.IsActive {
-			active = c
-			break
+func (s *Service) resolveCredentials(ctx context.Context, userID string) resolvedAICredentials {
+	var userCfg domain.AssistantUserSettings
+	if s.repo != nil && userID != "" {
+		if loaded, err := s.repo.GetAssistantSettings(ctx, userID); err == nil {
+			userCfg = loaded
 		}
 	}
 
-	return domain.GuardianPaydayChecklistDTO{
-		CurrentDay:  day,
-		ActiveCycle: active,
-		Cycles:      cycles,
+	if strings.TrimSpace(userCfg.APIKey) != "" {
+		prov := NormalizeProvider(userCfg.Provider)
+		model := strings.TrimSpace(userCfg.Model)
+		if model == "" {
+			model = DefaultModelForProvider(prov)
+		}
+		return resolvedAICredentials{
+			Provider:   prov,
+			Model:      model,
+			APIKey:     strings.TrimSpace(userCfg.APIKey),
+			Source:     "user",
+			HasUserKey: true,
+			KeyPreview: maskKey(userCfg.APIKey),
+		}
+	}
+
+	// Fallback to server-level env vars
+	geminiKey := firstNonEmpty(s.serverAI.GeminiAPIKey, os.Getenv("GEMINI_API_KEY"))
+	groqKey := firstNonEmpty(s.serverAI.GroqAPIKey, os.Getenv("GROQ_API_KEY"))
+	openaiKey := firstNonEmpty(s.serverAI.OpenAIAPIKey, os.Getenv("OPENAI_API_KEY"))
+	openrouterKey := firstNonEmpty(s.serverAI.OpenRouterAPIKey, os.Getenv("OPENROUTER_API_KEY"))
+
+	pickServer := func(prov, key string) resolvedAICredentials {
+		model := s.serverAI.Model
+		if model == "" {
+			model = DefaultModelForProvider(prov)
+		}
+		return resolvedAICredentials{
+			Provider: prov,
+			Model:    model,
+			APIKey:   key,
+			Source:   "server",
+		}
+	}
+
+	switch s.serverAI.Provider {
+	case ProviderGroq:
+		if groqKey != "" {
+			return pickServer(ProviderGroq, groqKey)
+		}
+	case ProviderOpenAI:
+		if openaiKey != "" {
+			return pickServer(ProviderOpenAI, openaiKey)
+		}
+	case ProviderOpenRouter:
+		if openrouterKey != "" {
+			return pickServer(ProviderOpenRouter, openrouterKey)
+		}
+	case ProviderGemini:
+		if geminiKey != "" {
+			return pickServer(ProviderGemini, geminiKey)
+		}
+	}
+
+	if geminiKey != "" {
+		return pickServer(ProviderGemini, geminiKey)
+	}
+	if groqKey != "" {
+		return pickServer(ProviderGroq, groqKey)
+	}
+	if openaiKey != "" {
+		return pickServer(ProviderOpenAI, openaiKey)
+	}
+	if openrouterKey != "" {
+		return pickServer(ProviderOpenRouter, openrouterKey)
+	}
+
+	prov := NormalizeProvider(userCfg.Provider)
+	model := strings.TrimSpace(userCfg.Model)
+	if model == "" {
+		model = DefaultModelForProvider(prov)
+	}
+	return resolvedAICredentials{
+		Provider: prov,
+		Model:    model,
+		Source:   "local",
 	}
 }
 
-type geminiVerdictPayload struct {
-	Verdict             string `json:"verdict"`
-	Headline            string `json:"headline"`
-	Argument            string `json:"argument"`
-	FIIEquivalentShares int    `json:"fii_equivalent_shares"`
+func toAIStatusDTO(c resolvedAICredentials) domain.AssistantAIStatusDTO {
+	return domain.AssistantAIStatusDTO{
+		Configured: c.APIKey != "",
+		Provider:   c.Provider,
+		Model:      c.Model,
+		Source:     c.Source,
+		HasUserKey: c.HasUserKey,
+		KeyPreview: c.KeyPreview,
+	}
+}
+
+// ── Overview ─────────────────────────────────────────────────
+
+func (s *Service) GetOverview(ctx context.Context, userID string, now time.Time) (domain.AssistantOverviewDTO, error) {
+	snap, err := s.repo.GetUserFinancialSnapshot(ctx, userID, now)
+	if err != nil {
+		return domain.AssistantOverviewDTO{}, err
+	}
+
+	messages, err := s.repo.ListChatMessages(ctx, userID, 40)
+	if err != nil {
+		slog.Warn("list assistant messages failed", "error", err)
+		messages = []domain.AssistantChatMessageDTO{}
+	}
+
+	decisions, err := s.repo.ListRecentDecisions(ctx, userID, 10)
+	if err != nil {
+		slog.Warn("list recent decisions failed", "error", err)
+		decisions = []domain.GuardianImpulseLogDTO{}
+	}
+
+	creds := s.resolveCredentials(ctx, userID)
+
+	return domain.AssistantOverviewDTO{
+		AIStatus:         toAIStatusDTO(creds),
+		FinancialSummary: snap.Summary,
+		Budgets:          snap.Budgets,
+		Goals:            snap.Goals,
+		Messages:         messages,
+		RecentDecisions:  decisions,
+	}, nil
+}
+
+// ── Conversational Chat ──────────────────────────────────────
+
+func (s *Service) Chat(ctx context.Context, userID string, payload domain.AssistantChatPayload, now time.Time) (domain.AssistantChatResponse, error) {
+	msgText := strings.TrimSpace(payload.Message)
+	if msgText == "" {
+		return domain.AssistantChatResponse{}, errors.New("message is required")
+	}
+	if len(msgText) > 2000 {
+		msgText = msgText[:2000]
+	}
+
+	snap, err := s.repo.GetUserFinancialSnapshot(ctx, userID, now)
+	if err != nil {
+		return domain.AssistantChatResponse{}, err
+	}
+
+	history, err := s.repo.ListChatMessages(ctx, userID, 12)
+	if err != nil {
+		history = nil
+	}
+
+	userMsg, err := s.repo.CreateChatMessage(ctx, userID, "user", msgText)
+	if err != nil {
+		return domain.AssistantChatResponse{}, err
+	}
+
+	creds := s.resolveCredentials(ctx, userID)
+	systemPrompt := buildAssistantChatSystemPrompt(snap)
+
+	var reply string
+	if creds.APIKey != "" {
+		aiReply, aiErr := s.callLLMChat(ctx, creds, systemPrompt, history, msgText)
+		if aiErr == nil && strings.TrimSpace(aiReply) != "" {
+			reply = strings.TrimSpace(aiReply)
+		} else {
+			slog.Warn("assistant LLM chat failed, falling back to local analytical response", "provider", creds.Provider, "error", aiErr)
+			reply = buildLocalAnalyticalReply(msgText, snap) + "\n\n_(Obs: não foi possível consultar o provedor de IA configurado agora; respondi com base direta nos seus dados.)_"
+		}
+	} else {
+		reply = buildLocalAnalyticalReply(msgText, snap)
+	}
+
+	assistantMsg, err := s.repo.CreateChatMessage(ctx, userID, "assistant", reply)
+	if err != nil {
+		return domain.AssistantChatResponse{}, err
+	}
+
+	return domain.AssistantChatResponse{
+		UserMessage:      userMsg,
+		AssistantMessage: assistantMsg,
+		AIStatus:         toAIStatusDTO(creds),
+	}, nil
+}
+
+func (s *Service) ClearChat(ctx context.Context, userID string) error {
+	return s.repo.ClearChatMessages(ctx, userID)
+}
+
+// ── AI Settings & Connection Test ────────────────────────────
+
+func (s *Service) UpdateSettings(ctx context.Context, userID string, payload domain.UpdateAssistantSettingsPayload) (domain.AssistantAIStatusDTO, error) {
+	prov := NormalizeProvider(payload.Provider)
+	model := strings.TrimSpace(payload.Model)
+	if model == "" {
+		model = DefaultModelForProvider(prov)
+	}
+
+	if _, err := s.repo.UpsertAssistantSettings(ctx, userID, prov, model, payload.APIKey, payload.ClearAPIKey); err != nil {
+		return domain.AssistantAIStatusDTO{}, err
+	}
+
+	creds := s.resolveCredentials(ctx, userID)
+	return toAIStatusDTO(creds), nil
+}
+
+func (s *Service) TestSettings(ctx context.Context, userID string, payload domain.UpdateAssistantSettingsPayload) domain.TestAISettingsResponse {
+	prov := NormalizeProvider(payload.Provider)
+	model := strings.TrimSpace(payload.Model)
+	if model == "" {
+		model = DefaultModelForProvider(prov)
+	}
+
+	apiKey := strings.TrimSpace(payload.APIKey)
+	if apiKey == "" {
+		resolved := s.resolveCredentials(ctx, userID)
+		if resolved.APIKey != "" && (payload.Provider == "" || resolved.Provider == prov) {
+			apiKey = resolved.APIKey
+			if payload.Model == "" {
+				model = resolved.Model
+			}
+		}
+	}
+
+	if apiKey == "" {
+		return domain.TestAISettingsResponse{
+			OK:       false,
+			Provider: prov,
+			Model:    model,
+			Error:    "Informe uma chave de API para testar a conexão.",
+		}
+	}
+
+	creds := resolvedAICredentials{
+		Provider: prov,
+		Model:    model,
+		APIKey:   apiKey,
+	}
+
+	reply, err := s.callLLMChat(
+		ctx,
+		creds,
+		"Você é um assistente financeiro. Responda em português de forma bem curta (1 frase) confirmando que a conexão funcionou.",
+		nil,
+		"Olá, teste de conexão.",
+	)
+	if err != nil {
+		return domain.TestAISettingsResponse{
+			OK:       false,
+			Provider: prov,
+			Model:    model,
+			Error:    err.Error(),
+		}
+	}
+
+	return domain.TestAISettingsResponse{
+		OK:       true,
+		Provider: prov,
+		Model:    model,
+		Reply:    strings.TrimSpace(reply),
+	}
+}
+
+// ── Spend Evaluation & Decision ──────────────────────────────
+
+type llmVerdictPayload struct {
+	Verdict  string `json:"verdict"`
+	Headline string `json:"headline"`
+	Argument string `json:"argument"`
 }
 
 func (s *Service) EvaluateSpend(
@@ -217,321 +395,75 @@ func (s *Service) EvaluateSpend(
 		return domain.EvaluateSpendResponse{}, errors.New("amount must be greater than 0")
 	}
 
-	slug := strings.TrimSpace(payload.EnvelopeSlug)
-	if slug == "" {
-		slug = strings.TrimSpace(payload.CategorySlug)
-	}
-	if slug == "" {
-		slug = ClassifyQuickExpense(desc)
-	}
-	if !isValidEnvelopeSlug(slug) {
-		slug = "lazer_semanal"
+	category := strings.TrimSpace(payload.Category)
+	if category == "" {
+		category = "Geral"
 	}
 
-	if err := s.repo.EnsureSeeded(ctx, userID); err != nil {
-		return domain.EvaluateSpendResponse{}, err
-	}
-
-	envelopes, err := s.repo.ListEnvelopes(ctx, userID)
-	if err != nil {
-		return domain.EvaluateSpendResponse{}, err
-	}
-	quests, err := s.repo.ListQuests(ctx, userID)
+	snap, err := s.repo.GetUserFinancialSnapshot(ctx, userID, now)
 	if err != nil {
 		return domain.EvaluateSpendResponse{}, err
 	}
 
-	loc, err := time.LoadLocation("America/Sao_Paulo")
-	if err == nil {
-		now = now.In(loc)
-	}
-
-	var targetEnvelope domain.GuardianEnvelopeDTO
-	for _, env := range envelopes {
-		if env.Slug == slug {
-			targetEnvelope = env
+	var matchedBudget *domain.AssistantBudgetStatusDTO
+	for i := range snap.Budgets {
+		if strings.EqualFold(strings.TrimSpace(snap.Budgets[i].Category), category) {
+			bCopy := snap.Budgets[i]
+			matchedBudget = &bCopy
 			break
 		}
 	}
 
-	cpts11Shares := int(math.Floor(payload.Amount / domain.GuardianPriceCPTS11))
-	knsc11Shares := int(math.Floor(payload.Amount / domain.GuardianPriceKNSC11))
-	mxrf11Shares := int(math.Floor(payload.Amount / domain.GuardianPriceMXRF11))
-	avgFiiShares := int(math.Max(1, math.Round(payload.Amount/domain.GuardianFIIRefPrice)))
-	if payload.Amount < domain.GuardianPriceCPTS11 {
-		avgFiiShares = int(math.Floor(payload.Amount / domain.GuardianFIIRefPrice))
-	}
-	monthlyDiv := math.Round((payload.Amount*domain.GuardianFIIMonthlyYield)*100) / 100
-	ringPct := math.Round(((payload.Amount/domain.GuardianRingTargetAmount)*100)*10) / 10
+	creds := s.resolveCredentials(ctx, userID)
+	var verdict llmVerdictPayload
 
-	contextData := map[string]any{
-		"horario_atual":       now.Format(time.RFC3339),
-		"dia_da_semana":       weekdayNamePT(now.Weekday()),
-		"segunda_a_quinta":    now.Weekday() >= time.Monday && now.Weekday() <= time.Thursday,
-		"hora_do_dia":         now.Hour(),
-		"gasto_solicitado": map[string]any{
-			"descricao":     desc,
-			"valor_brl":     payload.Amount,
-			"envelope_slug": slug,
-		},
-		"envelope_alvo": targetEnvelope,
-		"envelopes":     envelopes,
-		"quests":        quests,
-		"conversoes_impacto": map[string]any{
-			"cotas_CPTS11_a_7_01":          cpts11Shares,
-			"cotas_KNSC11_a_8_27":          knsc11Shares,
-			"cotas_MXRF11_a_8_80":          mxrf11Shares,
-			"cotas_referencia_media_8_05":  avgFiiShares,
-			"dividendo_mensal_perpetuo_rs": monthlyDiv,
-			"percentual_anel_solitario_rs": ringPct,
-		},
-	}
-
-	contextBytes, _ := json.Marshal(contextData)
-	systemPrompt := buildRobertoSystemPrompt(string(contextBytes))
-
-	var aiResult geminiVerdictPayload
-	var aiErr error
-	if s.geminiAPIKey != "" {
-		aiResult, aiErr = s.callGeminiRoberto(ctx, systemPrompt, desc, payload.Amount, slug)
-		if aiErr != nil {
-			slog.Warn("gemini evaluation failed, using local Roberto fallback", "error", aiErr)
+	if creds.APIKey != "" {
+		aiVerdict, aiErr := s.callLLMEvaluateSpend(ctx, creds, snap, desc, payload.Amount, category, matchedBudget)
+		if aiErr == nil && (aiVerdict.Headline != "" || aiVerdict.Argument != "") {
+			verdict = aiVerdict
+		} else {
+			slog.Warn("LLM spend evaluation failed, using local analytical verdict", "provider", creds.Provider, "error", aiErr)
+			verdict = evaluateSpendLocally(desc, payload.Amount, category, matchedBudget, snap)
 		}
+	} else {
+		verdict = evaluateSpendLocally(desc, payload.Amount, category, matchedBudget, snap)
 	}
 
-	if s.geminiAPIKey == "" || aiErr != nil {
-		aiResult = evaluateWithLocalRoberto(desc, payload.Amount, slug, targetEnvelope, now, cpts11Shares, knsc11Shares, mxrf11Shares, avgFiiShares, monthlyDiv, ringPct)
-	}
+	verdict.Verdict = normalizeVerdict(verdict.Verdict)
 
-	aiResult.Verdict = normalizeVerdict(aiResult.Verdict)
-	if aiResult.FIIEquivalentShares <= 0 && payload.Amount >= domain.GuardianPriceCPTS11 {
-		aiResult.FIIEquivalentShares = avgFiiShares
-	}
-
-	storedMessageBytes, _ := json.Marshal(aiResult)
+	storedMsg, _ := json.Marshal(verdict)
 	logDTO, err := s.repo.CreateImpulseLog(
 		ctx,
 		userID,
 		desc,
 		payload.Amount,
-		slug,
-		aiResult.Verdict,
-		string(storedMessageBytes),
+		category,
+		verdict.Verdict,
+		string(storedMsg),
 	)
 	if err != nil {
 		return domain.EvaluateSpendResponse{}, err
 	}
 
 	return domain.EvaluateSpendResponse{
-		LogID:               logDTO.ID,
-		Verdict:             aiResult.Verdict,
-		Headline:            aiResult.Headline,
-		Argument:            aiResult.Argument,
-		FIIEquivalentShares: aiResult.FIIEquivalentShares,
-		RingPercentage:      ringPct,
-		MonthlyDividend:     monthlyDiv,
-		EnvelopeSlug:        slug,
-		Amount:              payload.Amount,
-		Description:         desc,
+		LogID:         logDTO.ID,
+		AIStatus:      toAIStatusDTO(creds),
+		Verdict:       verdict.Verdict,
+		Headline:      verdict.Headline,
+		Argument:      verdict.Argument,
+		Category:      category,
+		Amount:        payload.Amount,
+		Description:   desc,
+		MatchedBudget: matchedBudget,
+		Goals:         snap.Goals,
 	}, nil
-}
-
-func buildRobertoSystemPrompt(dbAndTimeJSON string) string {
-	return fmt.Sprintf(`Você é o Roberto, parceiro e guardião financeiro implacável mas bem-humorado do Rupélio. Sua missão é avaliar se ele pode ou não gastar o valor solicitado agora.
-Contexto financeiro atual do Rupélio (JSON): %s.
-Regras de Ouro:
-1. O limite de lazer/delivery é de R$ 100,00 por semana (renovado na sexta-feira). Pedidos de 99Food/iFood em dias de semana (segunda a quinta) devem ser fortemente desencorajados, lembrando que ele tem R$ 600 de Vale-Refeição para ter comida rápida em casa e está focado na rotina de academia com a esposa.
-2. Sempre converta o valor do gasto em duas moedas reais para gerar impacto psicológico:
-   - Quantas cotas de FIIs (CPTS11 a R$ 7,01, KNSC11 a R$ 8,27 ou MXRF11 a R$ 8,80) esse dinheiro compraria e quanto geraria de dividendo mensal perpétuo isento de IR (~1,12%% a.m.).
-   - Quantos %% esse valor representa da meta do 'Anel Solitário com Pedra Verde' (meta R$ 350,00) para pedir a esposa em casamento em dezembro.
-3. Se for compra de jogo na Steam fora do envelope de R$ 100 da semana, aplique a 'Regra das 72 Horas na Wishlist'.
-Responda estritamente em JSON com as chaves: `+"`verdict`"+` ('APPROVED', 'WARNING' ou 'DENIED'), `+"`headline`"+` (frase curta de impacto), `+"`argument`"+` (2 a 3 frases diretas no estilo do Roberto com os cálculos de cotas/anel) e `+"`fii_equivalent_shares`"+` (int).`, dbAndTimeJSON)
-}
-
-func (s *Service) callGeminiRoberto(
-	ctx context.Context,
-	systemPrompt, description string,
-	amount float64,
-	envelopeSlug string,
-) (geminiVerdictPayload, error) {
-	userPrompt := fmt.Sprintf(
-		"Rupélio quer gastar R$ %.2f agora com '%s' no envelope '%s'. Avalie e responda estritamente no formato JSON solicitado.",
-		amount, description, envelopeSlug,
-	)
-
-	reqBody := map[string]any{
-		"system_instruction": map[string]any{
-			"parts": []map[string]string{
-				{"text": systemPrompt},
-			},
-		},
-		"contents": []map[string]any{
-			{
-				"role": "user",
-				"parts": []map[string]string{
-					{"text": userPrompt},
-				},
-			},
-		},
-		"generationConfig": map[string]any{
-			"responseMimeType": "application/json",
-			"temperature":      0.7,
-		},
-	}
-
-	bodyBytes, err := json.Marshal(reqBody)
-	if err != nil {
-		return geminiVerdictPayload{}, err
-	}
-
-	url := geminiEndpoint + "?key=" + s.geminiAPIKey
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return geminiVerdictPayload{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return geminiVerdictPayload{}, err
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return geminiVerdictPayload{}, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return geminiVerdictPayload{}, fmt.Errorf("gemini api returned status %d", resp.StatusCode)
-	}
-
-	var geminiResp struct {
-		Candidates []struct {
-			Content struct {
-				Parts []struct {
-					Text string `json:"text"`
-				} `json:"parts"`
-			} `json:"content"`
-		} `json:"candidates"`
-	}
-	if err := json.Unmarshal(respBytes, &geminiResp); err != nil {
-		return geminiVerdictPayload{}, err
-	}
-	if len(geminiResp.Candidates) == 0 || len(geminiResp.Candidates[0].Content.Parts) == 0 {
-		return geminiVerdictPayload{}, errors.New("empty response from gemini")
-	}
-
-	rawText := strings.TrimSpace(geminiResp.Candidates[0].Content.Parts[0].Text)
-	rawText = strings.TrimPrefix(rawText, "```json")
-	rawText = strings.TrimPrefix(rawText, "```")
-	rawText = strings.TrimSuffix(rawText, "```")
-	rawText = strings.TrimSpace(rawText)
-
-	var parsed geminiVerdictPayload
-	if err := json.Unmarshal([]byte(rawText), &parsed); err != nil {
-		return geminiVerdictPayload{}, err
-	}
-	if parsed.Headline == "" && parsed.Argument == "" {
-		return geminiVerdictPayload{}, errors.New("invalid gemini json fields")
-	}
-	return parsed, nil
-}
-
-func evaluateWithLocalRoberto(
-	description string,
-	amount float64,
-	slug string,
-	env domain.GuardianEnvelopeDTO,
-	now time.Time,
-	cpts11Shares, knsc11Shares, mxrf11Shares, avgFiiShares int,
-	monthlyDiv, ringPct float64,
-) geminiVerdictPayload {
-	lowerDesc := strings.ToLower(description)
-	isDelivery := strings.Contains(lowerDesc, "99food") ||
-		strings.Contains(lowerDesc, "ifood") ||
-		strings.Contains(lowerDesc, "delivery") ||
-		strings.Contains(lowerDesc, "hamburguer") ||
-		strings.Contains(lowerDesc, "hambúrguer") ||
-		strings.Contains(lowerDesc, "lanche") ||
-		strings.Contains(lowerDesc, "pizza")
-	isSteam := strings.Contains(lowerDesc, "steam") ||
-		strings.Contains(lowerDesc, "jogo") ||
-		strings.Contains(lowerDesc, "game")
-	isMonToThu := now.Weekday() >= time.Monday && now.Weekday() <= time.Thursday
-	exceedsRemaining := amount > env.RemainingAmount
-
-	fiiComparison := fmt.Sprintf(
-		"Esses R$ %.2f comprariam %d cotas de CPTS11 (R$ 7,01), %d de KNSC11 (R$ 8,27) ou %d de MXRF11 (R$ 8,80), gerando ~R$ %.2f/mês perpétuos isentos de IR, além de representarem %.1f%% do Anel Solitário com Pedra Verde (R$ 350) para dezembro!",
-		amount, max(1, cpts11Shares), max(1, knsc11Shares), max(1, mxrf11Shares), monthlyDiv, ringPct,
-	)
-
-	if isSteam && (exceedsRemaining || slug != "lazer_semanal") {
-		return geminiVerdictPayload{
-			Verdict:             "DENIED",
-			Headline:            "🛑 Regra das 72 Horas na Wishlist ativada, Rupélio!",
-			Argument:            fmt.Sprintf("Comprar '%s' fora do HP de R$ 100 da semana é armadilha do Gaben! Joga na Wishlist por 72 horas antes de tocar no cartão. %s", description, fiiComparison),
-			FIIEquivalentShares: avgFiiShares,
-		}
-	}
-
-	if isDelivery && isMonToThu {
-		verdict := "WARNING"
-		if exceedsRemaining {
-			verdict = "DENIED"
-		}
-		return geminiVerdictPayload{
-			Verdict:             verdict,
-			Headline:            "🍔 Delivery de segunda a quinta? Cadê o foco na academia e o VR de R$ 600?",
-			Argument:            fmt.Sprintf("Hoje é %s, Rupélio! Você tem R$ 600 de Vale-Refeição pra ter comida rápida em casa e está focado no shape com a esposa. %s", weekdayNamePT(now.Weekday()), fiiComparison),
-			FIIEquivalentShares: avgFiiShares,
-		}
-	}
-
-	if exceedsRemaining {
-		return geminiVerdictPayload{
-			Verdict:             "DENIED",
-			Headline:            fmt.Sprintf("🚨 Barra de HP estourada! Só restam R$ %.2f em %s.", env.RemainingAmount, env.Name),
-			Argument:            fmt.Sprintf("Esse gasto de R$ %.2f em '%s' passa do limite disponível (R$ %.2f restantes). %s", amount, description, env.RemainingAmount, fiiComparison),
-			FIIEquivalentShares: avgFiiShares,
-		}
-	}
-
-	remainingAfter := env.RemainingAmount - amount
-	afterPct := 0.0
-	if env.LimitAmount > 0 {
-		afterPct = (remainingAfter / env.LimitAmount) * 100
-	}
-
-	if isSteam {
-		return geminiVerdictPayload{
-			Verdict:             "WARNING",
-			Headline:            "🎮 Cabe no envelope, mas já passou pela Regra das 72h na Wishlist?",
-			Argument:            fmt.Sprintf("Seu HP suporta os R$ %.2f (sobrarão R$ %.2f), mas lembre-se da Regra das 72 Horas na Wishlist pra não comprar jogo que vai ficar parado! %s", amount, remainingAfter, fiiComparison),
-			FIIEquivalentShares: avgFiiShares,
-		}
-	}
-
-	if afterPct < 30 {
-		return geminiVerdictPayload{
-			Verdict:             "WARNING",
-			Headline:            fmt.Sprintf("⚠️ Atenção: seu HP vai cair para %.0f%% (R$ %.2f restantes)!", afterPct, remainingAfter),
-			Argument:            fmt.Sprintf("Dá pra pagar '%s', mas sua barra de %s vai entrar na zona crítica! %s", description, env.Name, fiiComparison),
-			FIIEquivalentShares: avgFiiShares,
-		}
-	}
-
-	return geminiVerdictPayload{
-		Verdict:             "APPROVED",
-		Headline:            fmt.Sprintf("✅ Liberado pelo guardião! Ainda sobram R$ %.2f de HP.", remainingAfter),
-		Argument:            fmt.Sprintf("O gasto com '%s' cabe tranquilo no envelope %s. Mesmo assim, pense se vale a troca: %s", description, env.Name, fiiComparison),
-		FIIEquivalentShares: avgFiiShares,
-	}
 }
 
 func (s *Service) ConfirmDecision(
 	ctx context.Context,
 	userID string,
 	payload domain.ConfirmDecisionPayload,
+	now time.Time,
 ) (domain.ConfirmDecisionResponse, error) {
 	decision := strings.ToUpper(strings.TrimSpace(payload.Decision))
 	if decision != "SAVED" && decision != "SPENT" {
@@ -541,162 +473,559 @@ func (s *Service) ConfirmDecision(
 		return domain.ConfirmDecisionResponse{}, errors.New("log_id is required")
 	}
 
-	if err := s.repo.EnsureSeeded(ctx, userID); err != nil {
-		return domain.ConfirmDecisionResponse{}, err
-	}
-
-	logDTO, err := s.repo.ConfirmDecision(ctx, userID, payload.LogID, decision, payload.QuestID)
+	logDTO, updatedGoal, err := s.repo.ConfirmDecision(ctx, userID, payload.LogID, decision, payload.GoalID)
 	if err != nil {
 		return domain.ConfirmDecisionResponse{}, err
 	}
 
-	envelopes, err := s.repo.ListEnvelopes(ctx, userID)
+	snap, err := s.repo.GetUserFinancialSnapshot(ctx, userID, now)
 	if err != nil {
 		return domain.ConfirmDecisionResponse{}, err
 	}
-	quests, err := s.repo.ListQuests(ctx, userID)
-	if err != nil {
-		return domain.ConfirmDecisionResponse{}, err
-	}
-	totalSaved, err := s.repo.GetTotalSavedMonth(ctx, userID)
-	if err != nil {
-		return domain.ConfirmDecisionResponse{}, err
-	}
-
-	savedShares := math.Round((totalSaved/domain.GuardianFIIRefPrice)*100) / 100
-	savedSharesCount := int(math.Floor(totalSaved / domain.GuardianFIIRefPrice))
 
 	return domain.ConfirmDecisionResponse{
-		Log:                 logDTO,
-		Envelopes:           envelopes,
-		Quests:              quests,
-		TotalSavedMonth:     totalSaved,
-		SavedFIIShares:      savedShares,
-		SavedFIISharesCount: savedSharesCount,
+		Log:              logDTO,
+		UpdatedGoal:      updatedGoal,
+		Goals:            snap.Goals,
+		Budgets:          snap.Budgets,
+		FinancialSummary: snap.Summary,
 	}, nil
 }
 
-func (s *Service) ProcessQuickExpense(
-	ctx context.Context,
-	userID string,
-	payload domain.QuickExpenseWebhookPayload,
-) (domain.QuickExpenseWebhookResponse, error) {
-	title := strings.TrimSpace(payload.Title)
-	if title == "" {
-		return domain.QuickExpenseWebhookResponse{}, errors.New("title is required")
-	}
-	if payload.Amount <= 0 || math.IsNaN(payload.Amount) || math.IsInf(payload.Amount, 0) {
-		return domain.QuickExpenseWebhookResponse{}, errors.New("amount must be greater than 0")
-	}
+// ── Prompts & Local Analytical Engine (100% Real Data) ───────
 
-	resolvedUserID := userID
-	if resolvedUserID == "" {
-		var err error
-		resolvedUserID, err = s.repo.ResolveDefaultUserID(ctx, strings.TrimSpace(payload.UserID))
-		if err != nil {
-			return domain.QuickExpenseWebhookResponse{}, err
-		}
-	}
+func buildAssistantChatSystemPrompt(snap postgres.UserFinancialSnapshot) string {
+	ctxJSON, _ := json.Marshal(snap)
+	return fmt.Sprintf(`Você é o Assistente Financeiro pessoal do aplicativo GoFund.
+Seu objetivo é ajudar o usuário a tomar boas decisões financeiras conversando de forma clara, direta, educada e prática em português do Brasil.
 
-	slug := strings.TrimSpace(payload.EnvelopeSlug)
-	if slug == "" || !isValidEnvelopeSlug(slug) {
-		slug = ClassifyQuickExpense(title)
-	}
+Regras importantes:
+1. Use APENAS os dados reais do usuário presentes no JSON abaixo. Nunca invente valores, metas, contas, ativos ou nomes que não estejam nos dados.
+2. Quando o usuário perguntar se pode comprar/gastar algo, analise o orçamento real da categoria (se existir), o saldo do mês, o saldo das contas e o impacto nas metas reais cadastradas.
+3. Se o usuário ainda não tiver orçamentos ou metas cadastrados para algo que perguntou, avise de forma útil e sugira cadastrar nas abas Orçamento ou Metas.
+4. Formate valores em Real brasileiro (R$ 1.234,56). Seja objetivo (normalmente 1 a 3 parágrafos curtos ou tópicos limpos).
 
-	envelope, err := s.repo.AddExpenseToEnvelope(ctx, resolvedUserID, slug, payload.Amount)
-	if err != nil {
-		return domain.QuickExpenseWebhookResponse{}, err
-	}
-
-	return domain.QuickExpenseWebhookResponse{
-		Title:        title,
-		Amount:       payload.Amount,
-		EnvelopeSlug: slug,
-		Envelope:     envelope,
-	}, nil
+Dados financeiros reais do usuário (JSON):
+%s`, string(ctxJSON))
 }
 
-// ClassifyQuickExpense maps a notification/quick-expense title to its target HP bar envelope.
-func ClassifyQuickExpense(title string) string {
-	lower := strings.ToLower(strings.TrimSpace(title))
+func buildSpendEvaluationSystemPrompt(
+	snap postgres.UserFinancialSnapshot,
+	matchedBudget *domain.AssistantBudgetStatusDTO,
+) string {
+	payload := map[string]any{
+		"resumo_financeiro": snap.Summary,
+		"orcamento_categoria": matchedBudget,
+		"todos_orcamentos":  snap.Budgets,
+		"metas_usuario":     snap.Goals,
+		"data_atual":        snap.ReferenceDate,
+	}
+	ctxJSON, _ := json.Marshal(payload)
+	return fmt.Sprintf(`Você é o Assistente Financeiro do GoFund avaliando uma intenção de compra do usuário ANTES de ele gastar.
+Use EXCLUSIVAMENTE os dados reais do JSON abaixo — nunca invente metas, cotas ou valores externos.
+Se o usuário tiver metas reais cadastradas em "metas_usuario", você pode comparar o valor da compra com o progresso da meta mais próxima ou relevante.
+Se houver orçamento em "orcamento_categoria", leve em conta quanto já foi gasto e quanto restará (ou quanto excederá).
 
-	vrKeywords := []string{
-		"festival", "angeloni", "condor", "muffato", "carrefour",
-		"assai", "assaí", "atacadao", "atacadão", "mercado",
-		"supermercado", "padaria", "panificadora", "acougue", "açougue",
-		"hortifruti", "sacolao", "sacolão", "vr", "vale refeicao", "vale-refeição",
-	}
-	for _, kw := range vrKeywords {
-		if strings.Contains(lower, kw) {
-			return "vr_mercado"
-		}
-	}
+Dados reais do usuário:
+%s
 
-	casaKeywords := []string{
-		"posto", "ipiranga", "shell", "petrobras", "gasolina",
-		"combustivel", "combustível", "etanol", "abastecimento",
-		"nissei", "raia", "drogasil", "panvel", "farmacia", "farmácia",
-		"drogaria", "preco popular", "preço popular", "casa", "leroy",
-		"balaroti", "cassol", "limpeza",
-	}
-	for _, kw := range casaKeywords {
-		if strings.Contains(lower, kw) {
-			return "casa_combustivel"
-		}
-	}
-
-	cartaoKeywords := []string{
-		"piso", "fatura", "assinatura", "recorrente", "anuidade", "seguro",
-	}
-	for _, kw := range cartaoKeywords {
-		if strings.Contains(lower, kw) {
-			return "piso_cartao"
-		}
-	}
-
-	// Default & explicit leisure keywords (99food, ifood, steam, bar, etc.)
-	return "lazer_semanal"
+Responda ESTRITAMENTE em JSON válido com as chaves:
+- "verdict": "APPROVED" (cabe com folga), "WARNING" (atenção/perto do limite ou compromete saldo) ou "DENIED" (estoura orçamento ou saldo negativo crítico)
+- "headline": frase curta e objetiva resumindo o veredito
+- "argument": 2 a 3 frases diretas em português do Brasil usando os números reais do usuário.`, string(ctxJSON))
 }
 
-func isValidEnvelopeSlug(slug string) bool {
-	switch slug {
-	case "lazer_semanal", "vr_mercado", "casa_combustivel", "piso_cartao":
-		return true
+func evaluateSpendLocally(
+	description string,
+	amount float64,
+	category string,
+	budget *domain.AssistantBudgetStatusDTO,
+	snap postgres.UserFinancialSnapshot,
+) llmVerdictPayload {
+	var goalHint string
+	if len(snap.Goals) > 0 {
+		// Pick the first incomplete goal (or first goal)
+		targetGoal := snap.Goals[0]
+		for _, g := range snap.Goals {
+			if g.Current < g.Target {
+				targetGoal = g
+				break
+			}
+		}
+		if targetGoal.Target > 0 {
+			pct := (amount / targetGoal.Target) * 100
+			goalHint = fmt.Sprintf(
+				" Se você desistir dessa compra, esse valor representa %.1f%% da sua meta \"%s\" (atual: %s / %s).",
+				pct, targetGoal.Name, formatBRL(targetGoal.Current), formatBRL(targetGoal.Target),
+			)
+		}
+	}
+
+	if budget != nil {
+		remainingAfter := budget.RemainingAmount - amount
+		periodLabel := "do mês"
+		if budget.Period == "weekly" {
+			periodLabel = "da semana"
+		}
+
+		if remainingAfter < 0 {
+			over := math.Abs(remainingAfter)
+			return llmVerdictPayload{
+				Verdict:  "DENIED",
+				Headline: fmt.Sprintf("Estoura o orçamento de %s em %s", budget.Category, formatBRL(over)),
+				Argument: fmt.Sprintf(
+					"Você já gastou %s de %s %s em %s (restam %s). Gastar %s em \"%s\" ultrapassaria seu limite em %s.%s",
+					formatBRL(budget.SpentAmount), formatBRL(budget.LimitAmount), periodLabel, budget.Category,
+					formatBRL(math.Max(0, budget.RemainingAmount)), formatBRL(amount), description, formatBRL(over), goalHint,
+				),
+			}
+		}
+
+		afterUsedPct := 0.0
+		if budget.LimitAmount > 0 {
+			afterUsedPct = ((budget.SpentAmount + amount) / budget.LimitAmount) * 100
+		}
+		if afterUsedPct >= 80 {
+			return llmVerdictPayload{
+				Verdict:  "WARNING",
+				Headline: fmt.Sprintf("Atenção: %s chegaria a %.0f%% do limite", budget.Category, afterUsedPct),
+				Argument: fmt.Sprintf(
+					"O gasto de %s em \"%s\" ainda cabe no orçamento de %s (%s), mas deixaria apenas %s livres (%.0f%% usado).%s",
+					formatBRL(amount), description, budget.Category, periodLabel, formatBRL(remainingAfter), afterUsedPct, goalHint,
+				),
+			}
+		}
+
+		return llmVerdictPayload{
+			Verdict:  "APPROVED",
+			Headline: fmt.Sprintf("Cabe no orçamento de %s (restarão %s)", budget.Category, formatBRL(remainingAfter)),
+			Argument: fmt.Sprintf(
+				"Com %s em \"%s\", você usaria %.0f%% do orçamento %s de %s e ainda teria %s livres.%s",
+				formatBRL(amount), description, afterUsedPct, periodLabel, budget.Category, formatBRL(remainingAfter), goalHint,
+			),
+		}
+	}
+
+	// No budget configured for this category — evaluate against monthly balance and accounts
+	if snap.Summary.MonthIncome > 0 && amount > snap.Summary.MonthBalance {
+		return llmVerdictPayload{
+			Verdict:  "WARNING",
+			Headline: fmt.Sprintf("Sem orçamento para %s e valor acima do saldo do mês", category),
+			Argument: fmt.Sprintf(
+				"Você não tem um orçamento definido para \"%s\". Seu saldo líquido do mês atual está em %s (receitas %s − saídas %s), então gastar %s em \"%s\" deixaria o mês negativo.%s",
+				category, formatBRL(snap.Summary.MonthBalance), formatBRL(snap.Summary.MonthIncome),
+				formatBRL(snap.Summary.MonthExpense+snap.Summary.MonthInvestment), formatBRL(amount), description, goalHint,
+			),
+		}
+	}
+
+	return llmVerdictPayload{
+		Verdict:  "APPROVED",
+		Headline: fmt.Sprintf("Gasto avaliado: %s em %s", formatBRL(amount), category),
+		Argument: fmt.Sprintf(
+			"Não há limite configurado na aba Orçamentos para \"%s\". Seu saldo atual em contas é %s e o resultado do mês está em %s.%s",
+			category, formatBRL(snap.Summary.TotalAccountsBalance), formatBRL(snap.Summary.MonthBalance), goalHint,
+		),
+	}
+}
+
+func buildLocalAnalyticalReply(question string, snap postgres.UserFinancialSnapshot) string {
+	q := strings.ToLower(strings.TrimSpace(question))
+
+	var b strings.Builder
+
+	switch {
+	case containsAny(q, "meta", "metas", "objetivo", "quest", "falta"):
+		if len(snap.Goals) == 0 {
+			b.WriteString("Você ainda não cadastrou nenhuma meta na aba **Metas**. Crie suas metas lá para eu acompanhar seu progresso e direcionar economias para elas.")
+		} else {
+			b.WriteString("Aqui está o resumo atual das suas **Metas**:\n")
+			for _, g := range snap.Goals {
+				line := fmt.Sprintf("- **%s**: %s / %s (%.1f%% — faltam %s)",
+					g.Name, formatBRL(g.Current), formatBRL(g.Target), g.ProgressPercentage, formatBRL(g.Remaining))
+				if g.DueDate != "" {
+					line += fmt.Sprintf(" • prazo %s", g.DueDate)
+				}
+				b.WriteString(line + "\n")
+			}
+		}
+
+	case containsAny(q, "orçamento", "orcamento", "limite", "estour", "semanal"):
+		if len(snap.Budgets) == 0 {
+			b.WriteString("Você ainda não tem orçamentos definidos na aba **Orçamento**. Cadastre limites mensais ou semanais por categoria para acompanhar seu ritmo de gastos.")
+		} else {
+			b.WriteString("Situação atual dos seus **Orçamentos**:\n")
+			for _, bg := range snap.Budgets {
+				ciclo := "mensal"
+				if bg.Period == "weekly" {
+					ciclo = "semanal"
+				}
+				statusIcon := "🟢"
+				if bg.Status == "yellow" {
+					statusIcon = "🟡"
+				} else if bg.Status == "red" {
+					statusIcon = "🔴"
+				}
+				b.WriteString(fmt.Sprintf("- %s **%s** (%s): %s / %s (%.1f%% • restante: %s)\n",
+					statusIcon, bg.Category, ciclo, formatBRL(bg.SpentAmount), formatBRL(bg.LimitAmount), bg.UsedPercentage, formatBRL(bg.RemainingAmount)))
+			}
+		}
+
+	case containsAny(q, "invest", "carteira", "ativo", "patrim"):
+		if len(snap.Investments) == 0 {
+			b.WriteString(fmt.Sprintf("Você ainda não possui ativos cadastrados em **Investimentos**. Neste mês, você registrou %s em movimentações de investimento.", formatBRL(snap.Summary.MonthInvestment)))
+		} else {
+			b.WriteString(fmt.Sprintf("Sua carteira cadastrada soma **%s** distribuídos em %d ativo(s):\n", formatBRL(snap.Summary.TotalInvestedAssets), len(snap.Investments)))
+			limit := min(6, len(snap.Investments))
+			for i := 0; i < limit; i++ {
+				inv := snap.Investments[i]
+				label := inv.Name
+				if inv.Ticker != "" {
+					label = inv.Ticker + " (" + inv.Name + ")"
+				}
+				b.WriteString(fmt.Sprintf("- **%s**: %s\n", label, formatBRL(inv.TotalValue)))
+			}
+		}
+
+	case containsAny(q, "gasto", "gastei", "despesa", "categoria", "resumo", "saldo", "mês", "mes", "conta"):
+		b.WriteString(fmt.Sprintf("**Resumo do mês atual (%s):**\n", snap.ReferenceDate[:7]))
+		b.WriteString(fmt.Sprintf("- Receitas: **%s**\n", formatBRL(snap.Summary.MonthIncome)))
+		b.WriteString(fmt.Sprintf("- Despesas: **%s**\n", formatBRL(snap.Summary.MonthExpense)))
+		b.WriteString(fmt.Sprintf("- Investimentos: **%s**\n", formatBRL(snap.Summary.MonthInvestment)))
+		b.WriteString(fmt.Sprintf("- Resultado do mês: **%s**\n", formatBRL(snap.Summary.MonthBalance)))
+		b.WriteString(fmt.Sprintf("- Saldo total em contas: **%s**\n", formatBRL(snap.Summary.TotalAccountsBalance)))
+		if len(snap.CategoryExpenses) > 0 {
+			b.WriteString("\n**Maiores categorias de saída no mês:**\n")
+			limit := min(5, len(snap.CategoryExpenses))
+			for i := 0; i < limit; i++ {
+				c := snap.CategoryExpenses[i]
+				b.WriteString(fmt.Sprintf("- %s: %s (%d lanç.)\n", c.Category, formatBRL(c.Total), c.Count))
+			}
+		}
+
 	default:
-		return false
+		b.WriteString(fmt.Sprintf("Resumo rápido das suas finanças hoje: receitas do mês **%s**, despesas **%s**, saldo do mês **%s** e saldo total em contas **%s**.\n",
+			formatBRL(snap.Summary.MonthIncome), formatBRL(snap.Summary.MonthExpense),
+			formatBRL(snap.Summary.MonthBalance), formatBRL(snap.Summary.TotalAccountsBalance)))
+		if len(snap.Budgets) > 0 {
+			b.WriteString(fmt.Sprintf("Você tem **%d orçamento(s)** ativo(s) e **%d meta(s)** cadastrada(s).\n", len(snap.Budgets), len(snap.Goals)))
+		}
+		b.WriteString("\nPara conversas livres mais inteligentes sobre qualquer pergunta, clique em **⚙ Configurar IA** no topo e adicione uma chave gratuita do **Google Gemini** ou **Groq**.")
 	}
+
+	return strings.TrimSpace(b.String())
 }
+
+// ── Multi-Provider LLM Calls ─────────────────────────────────
+
+func (s *Service) callLLMChat(
+	ctx context.Context,
+	creds resolvedAICredentials,
+	systemPrompt string,
+	history []domain.AssistantChatMessageDTO,
+	userMessage string,
+) (string, error) {
+	if creds.Provider == ProviderGemini {
+		return s.callGeminiChat(ctx, creds, systemPrompt, history, userMessage, false)
+	}
+	return s.callOpenAICompatibleChat(ctx, creds, systemPrompt, history, userMessage, false)
+}
+
+func (s *Service) callLLMEvaluateSpend(
+	ctx context.Context,
+	creds resolvedAICredentials,
+	snap postgres.UserFinancialSnapshot,
+	description string,
+	amount float64,
+	category string,
+	matchedBudget *domain.AssistantBudgetStatusDTO,
+) (llmVerdictPayload, error) {
+	sysPrompt := buildSpendEvaluationSystemPrompt(snap, matchedBudget)
+	userPrompt := fmt.Sprintf(
+		"Quero gastar %s em \"%s\" na categoria \"%s\". Avalie com base nos meus dados reais e responda estritamente no JSON solicitado.",
+		formatBRL(amount), description, category,
+	)
+
+	var rawText string
+	var err error
+	if creds.Provider == ProviderGemini {
+		rawText, err = s.callGeminiChat(ctx, creds, sysPrompt, nil, userPrompt, true)
+	} else {
+		rawText, err = s.callOpenAICompatibleChat(ctx, creds, sysPrompt, nil, userPrompt, true)
+	}
+	if err != nil {
+		return llmVerdictPayload{}, err
+	}
+
+	cleaned := stripMarkdownJSON(rawText)
+	var parsed llmVerdictPayload
+	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
+		return llmVerdictPayload{}, err
+	}
+	return parsed, nil
+}
+
+func (s *Service) callGeminiChat(
+	ctx context.Context,
+	creds resolvedAICredentials,
+	systemPrompt string,
+	history []domain.AssistantChatMessageDTO,
+	userMessage string,
+	jsonMode bool,
+) (string, error) {
+	model := creds.Model
+	if model == "" {
+		model = DefaultModelForProvider(ProviderGemini)
+	}
+
+	contents := make([]map[string]any, 0, len(history)+1)
+	for _, m := range history {
+		role := "user"
+		if m.Role == "assistant" {
+			role = "model"
+		}
+		contents = append(contents, map[string]any{
+			"role":  role,
+			"parts": []map[string]string{{"text": m.Content}},
+		})
+	}
+	contents = append(contents, map[string]any{
+		"role":  "user",
+		"parts": []map[string]string{{"text": userMessage}},
+	})
+
+	genCfg := map[string]any{
+		"temperature": 0.5,
+	}
+	if jsonMode {
+		genCfg["responseMimeType"] = "application/json"
+	}
+
+	reqBody := map[string]any{
+		"system_instruction": map[string]any{
+			"parts": []map[string]string{{"text": systemPrompt}},
+		},
+		"contents":         contents,
+		"generationConfig": genCfg,
+	}
+
+	bodyBytes, err := json.Marshal(reqBody)
+	if err != nil {
+		return "", err
+	}
+
+	endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", model, creds.APIKey)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("gemini retornou HTTP %d: %s", resp.StatusCode, extractProviderError(respBytes))
+	}
+
+	var parsed struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		return "", err
+	}
+	if len(parsed.Candidates) == 0 || len(parsed.Candidates[0].Content.Parts) == 0 {
+		return "", errors.New("resposta vazia do Gemini")
+	}
+
+	var out strings.Builder
+	for _, p := range parsed.Candidates[0].Content.Parts {
+		out.WriteString(p.Text)
+	}
+	return out.String(), nil
+}
+
+func (s *Service) callOpenAICompatibleChat(
+	ctx context.Context,
+	creds resolvedAICredentials,
+	systemPrompt string,
+	history []domain.AssistantChatMessageDTO,
+	userMessage string,
+	jsonMode bool,
+) (string, error) {
+	baseURL := "https://api.openai.com/v1/chat/completions"
+	switch creds.Provider {
+	case ProviderGroq:
+		baseURL = "https://api.groq.com/openai/v1/chat/completions"
+	case ProviderOpenRouter:
+		baseURL = "https://openrouter.ai/api/v1/chat/completions"
+	}
+
+	model := creds.Model
+	if model == "" {
+		model = DefaultModelForProvider(creds.Provider)
+	}
+
+	messages := make([]map[string]string, 0, len(history)+2)
+	messages = append(messages, map[string]string{"role": "system", "content": systemPrompt})
+	for _, m := range history {
+		role := "user"
+		if m.Role == "assistant" {
+			role = "assistant"
+		}
+		messages = append(messages, map[string]string{"role": role, "content": m.Content})
+	}
+	messages = append(messages, map[string]string{"role": "user", "content": userMessage})
+
+	reqBody := map[string]any{
+		"model":       model,
+		"messages":    messages,
+		"temperature": 0.5,
+	}
+	if jsonMode {
+		reqBody["response_format"] = map[string]string{"type": "json_object"}
+	}
+
+	bodyBytes, err := json.Marshal(reqBody)
+	if err != nil {
+		return "", err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+creds.APIKey)
+	if creds.Provider == ProviderOpenRouter {
+		req.Header.Set("HTTP-Referer", "https://gofund.app")
+		req.Header.Set("X-Title", "GoFund Assistente Financeiro")
+	}
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("%s retornou HTTP %d: %s", creds.Provider, resp.StatusCode, extractProviderError(respBytes))
+	}
+
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		return "", err
+	}
+	if len(parsed.Choices) == 0 {
+		return "", fmt.Errorf("resposta vazia de %s", creds.Provider)
+	}
+	return parsed.Choices[0].Message.Content, nil
+}
+
+// ── Helpers ──────────────────────────────────────────────────
 
 func normalizeVerdict(v string) string {
 	switch strings.ToUpper(strings.TrimSpace(v)) {
-	case "APPROVED":
-		return "APPROVED"
-	case "WARNING":
-		return "WARNING"
-	case "DENIED":
-		return "DENIED"
+	case "APPROVED", "WARNING", "DENIED":
+		return strings.ToUpper(strings.TrimSpace(v))
 	default:
 		return "WARNING"
 	}
 }
 
-func weekdayNamePT(d time.Weekday) string {
-	switch d {
-	case time.Sunday:
-		return "domingo"
-	case time.Monday:
-		return "segunda-feira"
-	case time.Tuesday:
-		return "terça-feira"
-	case time.Wednesday:
-		return "quarta-feira"
-	case time.Thursday:
-		return "quinta-feira"
-	case time.Friday:
-		return "sexta-feira"
-	case time.Saturday:
-		return "sábado"
-	default:
-		return ""
+func stripMarkdownJSON(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "```json")
+	s = strings.TrimPrefix(s, "```")
+	s = strings.TrimSuffix(s, "```")
+	return strings.TrimSpace(s)
+}
+
+func extractProviderError(body []byte) string {
+	var parsed struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}
+	if err := json.Unmarshal(body, &parsed); err == nil && parsed.Error.Message != "" {
+		return parsed.Error.Message
+	}
+	txt := strings.TrimSpace(string(body))
+	if len(txt) > 180 {
+		return txt[:180]
+	}
+	return txt
+}
+
+func containsAny(s string, keywords ...string) bool {
+	for _, kw := range keywords {
+		if strings.Contains(s, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func formatBRL(value float64) string {
+	neg := value < 0
+	if neg {
+		value = -value
+	}
+	intPart := int64(math.Floor(value))
+	decPart := int64(math.Round((value - float64(intPart)) * 100))
+	if decPart >= 100 {
+		intPart++
+		decPart -= 100
+	}
+
+	intStr := fmt.Sprintf("%d", intPart)
+	var grouped strings.Builder
+	rem := len(intStr) % 3
+	if rem > 0 {
+		grouped.WriteString(intStr[:rem])
+	}
+	for i := rem; i < len(intStr); i += 3 {
+		if grouped.Len() > 0 {
+			grouped.WriteByte('.')
+		}
+		grouped.WriteString(intStr[i : i+3])
+	}
+
+	prefix := "R$ "
+	if neg {
+		prefix = "-R$ "
+	}
+	return fmt.Sprintf("%s%s,%02d", prefix, grouped.String(), decPart)
 }

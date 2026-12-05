@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"gestao/backend/internal/domain"
@@ -21,134 +22,417 @@ func NewGuardianRepo(pool *pgxpool.Pool) *GuardianRepo {
 	return &GuardianRepo{pool: pool}
 }
 
-// EnsureSeeded populates the default envelopes and quests for a user if not yet created.
-func (r *GuardianRepo) EnsureSeeded(ctx context.Context, userID string) error {
-	_, err := r.pool.Exec(ctx, `
-		INSERT INTO guardian_envelopes (user_id, slug, name, limit_amount, spent_amount, reset_cycle, updated_at)
-		VALUES
-			($1, 'lazer_semanal', 'HP Lazer da Semana', 100.00, 0.00, 'weekly_friday', NOW()),
-			($1, 'vr_mercado', 'Escudo Vale-Refeição', 600.00, 0.00, 'monthly_day_1', NOW()),
-			($1, 'casa_combustivel', 'Casa, Farmácia & Gasolina', 400.00, 0.00, 'monthly_day_1', NOW()),
-			($1, 'piso_cartao', 'Piso Fixo do Cartão', 634.67, 0.00, 'monthly_day_1', NOW())
-		ON CONFLICT (user_id, slug) DO NOTHING
-	`, userID)
-	if err != nil {
-		return err
-	}
-
-	_, err = r.pool.Exec(ctx, `
-		INSERT INTO guardian_quests (user_id, title, target_value, current_value, unit_type, unit_price_ref)
-		VALUES
-			($1, 'Anel Solitário Pedra Verde', 350.00, 0.00, 'BRL', 1.00),
-			($1, 'Meta 50 Cotas de FIIs', 50.00, 21.00, 'SHARES', 8.05),
-			($1, 'Cofrinho Meli+ 120% CDI', 10000.00, 200.00, 'BRL', 1.00)
-		ON CONFLICT (user_id, title) DO NOTHING
-	`, userID)
-	return err
+// UserFinancialSnapshot holds real aggregated financial context for the assistant.
+type UserFinancialSnapshot struct {
+	UserName          string                              `json:"user_name"`
+	ReferenceDate     string                              `json:"reference_date"`
+	Summary           domain.AssistantFinancialSummaryDTO `json:"summary"`
+	Budgets           []domain.AssistantBudgetStatusDTO   `json:"budgets"`
+	Goals             []domain.AssistantGoalStatusDTO     `json:"goals"`
+	Accounts          []AccountBalanceSnapshot            `json:"accounts"`
+	CategoryExpenses  []CategorySpendSnapshot             `json:"category_expenses_month"`
+	Investments       []InvestmentSnapshot                `json:"investments"`
+	RecentTransactions []RecentTxnSnapshot                `json:"recent_transactions"`
 }
 
-func (r *GuardianRepo) ListEnvelopes(ctx context.Context, userID string) ([]domain.GuardianEnvelopeDTO, error) {
-	rows, err := r.pool.Query(ctx, `
-		SELECT id, user_id::text, slug, name, limit_amount::double precision, spent_amount::double precision, reset_cycle, updated_at
-		FROM guardian_envelopes
+type AccountBalanceSnapshot struct {
+	Name    string  `json:"name"`
+	Type    string  `json:"type"`
+	Balance float64 `json:"balance"`
+}
+
+type CategorySpendSnapshot struct {
+	Category string  `json:"category"`
+	Total    float64 `json:"total"`
+	Count    int     `json:"count"`
+}
+
+type InvestmentSnapshot struct {
+	Name       string  `json:"name"`
+	AssetType  string  `json:"asset_type"`
+	Ticker     string  `json:"ticker,omitempty"`
+	Quantity   float64 `json:"quantity"`
+	TotalValue float64 `json:"total_value"`
+}
+
+type RecentTxnSnapshot struct {
+	Date        string  `json:"date"`
+	Type        string  `json:"type"`
+	Category    string  `json:"category"`
+	Description string  `json:"description"`
+	Amount      float64 `json:"amount"`
+}
+
+// GetUserFinancialSnapshot loads real financial data for a user from PostgreSQL.
+func (r *GuardianRepo) GetUserFinancialSnapshot(ctx context.Context, userID string, now time.Time) (UserFinancialSnapshot, error) {
+	loc, err := time.LoadLocation("America/Sao_Paulo")
+	if err == nil {
+		now = now.In(loc)
+	}
+
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	monthEnd := monthStart.AddDate(0, 1, 0)
+
+	// Start of current ISO week (Monday 00:00)
+	weekdayOffset := (int(now.Weekday()) + 6) % 7 // Monday = 0, Sunday = 6
+	weekStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -weekdayOffset)
+	weekEnd := weekStart.AddDate(0, 0, 7)
+
+	snap := UserFinancialSnapshot{
+		ReferenceDate:      now.Format("2006-01-02"),
+		Budgets:            []domain.AssistantBudgetStatusDTO{},
+		Goals:              []domain.AssistantGoalStatusDTO{},
+		Accounts:           []AccountBalanceSnapshot{},
+		CategoryExpenses:   []CategorySpendSnapshot{},
+		Investments:        []InvestmentSnapshot{},
+		RecentTransactions: []RecentTxnSnapshot{},
+	}
+
+	// 1. User name
+	_ = r.pool.QueryRow(ctx, `SELECT name FROM users WHERE id = $1`, userID).Scan(&snap.UserName)
+
+	// 2. Monthly income / expense / investment totals
+	err = r.pool.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(CASE WHEN type = 'receita' THEN amount ELSE 0 END), 0)::double precision,
+			COALESCE(SUM(CASE WHEN type = 'despesa' THEN amount ELSE 0 END), 0)::double precision,
+			COALESCE(SUM(CASE WHEN type = 'investimento' THEN amount ELSE 0 END), 0)::double precision
+		FROM transactions
 		WHERE user_id = $1
-		ORDER BY CASE slug
-			WHEN 'lazer_semanal' THEN 1
-			WHEN 'vr_mercado' THEN 2
-			WHEN 'casa_combustivel' THEN 3
-			WHEN 'piso_cartao' THEN 4
-			ELSE 5
-		END, id ASC
-	`, userID)
+		  AND date >= $2::date AND date < $3::date
+	`, userID, monthStart, monthEnd).Scan(
+		&snap.Summary.MonthIncome,
+		&snap.Summary.MonthExpense,
+		&snap.Summary.MonthInvestment,
+	)
 	if err != nil {
-		return nil, err
+		return snap, err
 	}
-	defer rows.Close()
+	snap.Summary.MonthIncome = round2(snap.Summary.MonthIncome)
+	snap.Summary.MonthExpense = round2(snap.Summary.MonthExpense)
+	snap.Summary.MonthInvestment = round2(snap.Summary.MonthInvestment)
+	snap.Summary.MonthBalance = round2(snap.Summary.MonthIncome - snap.Summary.MonthExpense - snap.Summary.MonthInvestment)
 
-	items := make([]domain.GuardianEnvelopeDTO, 0, 4)
-	for rows.Next() {
-		var dto domain.GuardianEnvelopeDTO
-		var updatedAt time.Time
-		if err := rows.Scan(
-			&dto.ID,
-			&dto.UserID,
-			&dto.Slug,
-			&dto.Name,
-			&dto.LimitAmount,
-			&dto.SpentAmount,
-			&dto.ResetCycle,
-			&updatedAt,
-		); err != nil {
-			return nil, err
+	// 3. Real account balances
+	accRows, err := r.pool.Query(ctx, `
+		SELECT
+			a.name,
+			a.type,
+			(
+				a.initial_balance
+				+ COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.user_id = $1 AND t.account_id = a.id AND (t.type = 'receita' OR (t.type = 'transferencia' AND t.transfer_direction = 'in'))), 0)
+				- COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.user_id = $1 AND t.account_id = a.id AND (t.type IN ('despesa', 'investimento') OR (t.type = 'transferencia' AND t.transfer_direction = 'out'))), 0)
+			)::double precision AS balance
+		FROM accounts a
+		WHERE a.user_id = $1
+		ORDER BY a.name ASC
+	`, userID)
+	if err == nil {
+		defer accRows.Close()
+		var totalBal float64
+		for accRows.Next() {
+			var a AccountBalanceSnapshot
+			if err := accRows.Scan(&a.Name, &a.Type, &a.Balance); err == nil {
+				a.Balance = round2(a.Balance)
+				snap.Accounts = append(snap.Accounts, a)
+				if a.Type != "credito" {
+					totalBal += a.Balance
+				}
+			}
 		}
-		dto.UpdatedAt = domain.FormatTimeUTC(updatedAt)
-		dto.ComputeEnvelopeHP()
-		items = append(items, dto)
+		snap.Summary.TotalAccountsBalance = round2(totalBal)
 	}
-	return items, rows.Err()
-}
 
-func (r *GuardianRepo) ListQuests(ctx context.Context, userID string) ([]domain.GuardianQuestDTO, error) {
-	rows, err := r.pool.Query(ctx, `
-		SELECT id, user_id::text, title, target_value::double precision, current_value::double precision, unit_type, unit_price_ref::double precision
-		FROM guardian_quests
+	// 4. Monthly and weekly spending per category (lower-cased key)
+	monthCatSpend := map[string]float64{}
+	catRows, err := r.pool.Query(ctx, `
+		SELECT category, COALESCE(SUM(amount), 0)::double precision, COUNT(*)
+		FROM transactions
 		WHERE user_id = $1
-		ORDER BY CASE title
-			WHEN 'Anel Solitário Pedra Verde' THEN 1
-			WHEN 'Meta 50 Cotas de FIIs' THEN 2
-			WHEN 'Cofrinho Meli+ 120% CDI' THEN 3
-			ELSE 4
-		END, id ASC
+		  AND type IN ('despesa', 'investimento')
+		  AND date >= $2::date AND date < $3::date
+		GROUP BY category
+		ORDER BY SUM(amount) DESC
+	`, userID, monthStart, monthEnd)
+	if err == nil {
+		defer catRows.Close()
+		for catRows.Next() {
+			var c CategorySpendSnapshot
+			if err := catRows.Scan(&c.Category, &c.Total, &c.Count); err == nil {
+				c.Total = round2(c.Total)
+				snap.CategoryExpenses = append(snap.CategoryExpenses, c)
+				monthCatSpend[strings.ToLower(strings.TrimSpace(c.Category))] += c.Total
+			}
+		}
+	}
+
+	weekCatSpend := map[string]float64{}
+	weekRows, err := r.pool.Query(ctx, `
+		SELECT LOWER(TRIM(category)), COALESCE(SUM(amount), 0)::double precision
+		FROM transactions
+		WHERE user_id = $1
+		  AND type IN ('despesa', 'investimento')
+		  AND date >= $2::date AND date < $3::date
+		GROUP BY LOWER(TRIM(category))
+	`, userID, weekStart, weekEnd)
+	if err == nil {
+		defer weekRows.Close()
+		for weekRows.Next() {
+			var cat string
+			var total float64
+			if err := weekRows.Scan(&cat, &total); err == nil {
+				weekCatSpend[cat] = round2(total)
+			}
+		}
+	}
+
+	// 5. Real budgets from `budgets` table
+	bRows, err := r.pool.Query(ctx, `
+		SELECT id::text, category, limit_amount::double precision, COALESCE(period, 'monthly')
+		FROM budgets
+		WHERE user_id = $1
+		ORDER BY category ASC
 	`, userID)
 	if err != nil {
-		return nil, err
+		return snap, err
 	}
-	defer rows.Close()
-
-	items := make([]domain.GuardianQuestDTO, 0, 3)
-	for rows.Next() {
-		var dto domain.GuardianQuestDTO
-		if err := rows.Scan(
-			&dto.ID,
-			&dto.UserID,
-			&dto.Title,
-			&dto.TargetValue,
-			&dto.CurrentValue,
-			&dto.UnitType,
-			&dto.UnitPriceRef,
-		); err != nil {
-			return nil, err
+	defer bRows.Close()
+	for bRows.Next() {
+		var b domain.AssistantBudgetStatusDTO
+		if err := bRows.Scan(&b.ID, &b.Category, &b.LimitAmount, &b.Period); err != nil {
+			return snap, err
 		}
-		dto.ComputeProgress()
-		items = append(items, dto)
+		key := strings.ToLower(strings.TrimSpace(b.Category))
+		if b.Period == "weekly" {
+			b.SpentAmount = round2(weekCatSpend[key])
+		} else {
+			b.Period = "monthly"
+			b.SpentAmount = round2(monthCatSpend[key])
+		}
+		b.ComputeStatus()
+		snap.Budgets = append(snap.Budgets, b)
 	}
-	return items, rows.Err()
+
+	// 6. Real goals from `goals` table
+	gRows, err := r.pool.Query(ctx, `
+		SELECT id::text, name, target::double precision, current::double precision, due_date
+		FROM goals
+		WHERE user_id = $1
+		ORDER BY due_date NULLS LAST, created_at ASC
+	`, userID)
+	if err != nil {
+		return snap, err
+	}
+	defer gRows.Close()
+	for gRows.Next() {
+		var g domain.AssistantGoalStatusDTO
+		var due *time.Time
+		if err := gRows.Scan(&g.ID, &g.Name, &g.Target, &g.Current, &due); err != nil {
+			return snap, err
+		}
+		if due != nil {
+			g.DueDate = due.Format("2006-01-02")
+		}
+		g.ComputeProgress()
+		snap.Goals = append(snap.Goals, g)
+	}
+
+	// 7. Real investment assets
+	invRows, err := r.pool.Query(ctx, `
+		SELECT name, asset_type, COALESCE(ticker, ''), quantity::double precision,
+		       (quantity * COALESCE(NULLIF(current_price, 0), NULLIF(average_price, 0), 0))::double precision
+		FROM investment_assets
+		WHERE user_id = $1
+		ORDER BY (quantity * COALESCE(NULLIF(current_price, 0), NULLIF(average_price, 0), 0)) DESC
+		LIMIT 20
+	`, userID)
+	if err == nil {
+		defer invRows.Close()
+		var totalInv float64
+		for invRows.Next() {
+			var inv InvestmentSnapshot
+			if err := invRows.Scan(&inv.Name, &inv.AssetType, &inv.Ticker, &inv.Quantity, &inv.TotalValue); err == nil {
+				inv.TotalValue = round2(inv.TotalValue)
+				totalInv += inv.TotalValue
+				snap.Investments = append(snap.Investments, inv)
+			}
+		}
+		snap.Summary.TotalInvestedAssets = round2(totalInv)
+	}
+
+	// 8. Recent transactions (last 15 for conversational context)
+	tRows, err := r.pool.Query(ctx, `
+		SELECT date, type, category, description, amount::double precision
+		FROM transactions
+		WHERE user_id = $1
+		ORDER BY date DESC, created_at DESC
+		LIMIT 15
+	`, userID)
+	if err == nil {
+		defer tRows.Close()
+		for tRows.Next() {
+			var t RecentTxnSnapshot
+			var dt time.Time
+			if err := tRows.Scan(&dt, &t.Type, &t.Category, &t.Description, &t.Amount); err == nil {
+				t.Date = dt.Format("2006-01-02")
+				t.Amount = round2(t.Amount)
+				snap.RecentTransactions = append(snap.RecentTransactions, t)
+			}
+		}
+	}
+
+	// 9. Saved impulse stats this month
+	savedTotal, savedCount, err := r.GetMonthSavedStats(ctx, userID)
+	if err == nil {
+		snap.Summary.TotalSavedMonth = savedTotal
+		snap.Summary.SavedCountMonth = savedCount
+	}
+
+	return snap, nil
 }
 
-func (r *GuardianRepo) GetTotalSavedMonth(ctx context.Context, userID string) (float64, error) {
+func (r *GuardianRepo) GetMonthSavedStats(ctx context.Context, userID string) (float64, int, error) {
 	var total float64
+	var count int
 	err := r.pool.QueryRow(ctx, `
-		SELECT COALESCE(SUM(amount), 0)::double precision
+		SELECT COALESCE(SUM(amount), 0)::double precision, COUNT(*)
 		FROM guardian_impulse_logs
 		WHERE user_id = $1
 		  AND user_decision = 'SAVED'
 		  AND date_trunc('month', created_at) = date_trunc('month', NOW())
-	`, userID).Scan(&total)
+	`, userID).Scan(&total, &count)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return math.Round(total*100) / 100, nil
+	return round2(total), count, nil
 }
 
-func (r *GuardianRepo) ListRecentLogs(ctx context.Context, userID string, limit int) ([]domain.GuardianImpulseLogDTO, error) {
+// ── Assistant User AI Settings ───────────────────────────────
+
+func (r *GuardianRepo) GetAssistantSettings(ctx context.Context, userID string) (domain.AssistantUserSettings, error) {
+	var s domain.AssistantUserSettings
+	var updatedAt time.Time
+	err := r.pool.QueryRow(ctx, `
+		SELECT provider, model, api_key, updated_at
+		FROM assistant_settings
+		WHERE user_id = $1
+	`, userID).Scan(&s.Provider, &s.Model, &s.APIKey, &updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.AssistantUserSettings{Provider: "gemini"}, nil
+	}
+	if err != nil {
+		return domain.AssistantUserSettings{}, err
+	}
+	s.UpdatedAt = domain.FormatTimeUTC(updatedAt)
+	return s, nil
+}
+
+func (r *GuardianRepo) UpsertAssistantSettings(
+	ctx context.Context,
+	userID string,
+	provider, model, apiKey string,
+	clearKey bool,
+) (domain.AssistantUserSettings, error) {
+	existing, err := r.GetAssistantSettings(ctx, userID)
+	if err != nil {
+		return domain.AssistantUserSettings{}, err
+	}
+
+	finalKey := existing.APIKey
+	if clearKey {
+		finalKey = ""
+	} else if strings.TrimSpace(apiKey) != "" {
+		finalKey = strings.TrimSpace(apiKey)
+	}
+
+	var s domain.AssistantUserSettings
+	var updatedAt time.Time
+	err = r.pool.QueryRow(ctx, `
+		INSERT INTO assistant_settings (user_id, provider, model, api_key, updated_at)
+		VALUES ($1, $2, $3, $4, NOW())
+		ON CONFLICT (user_id) DO UPDATE
+		SET provider = EXCLUDED.provider,
+		    model = EXCLUDED.model,
+		    api_key = EXCLUDED.api_key,
+		    updated_at = NOW()
+		RETURNING provider, model, api_key, updated_at
+	`, userID, provider, model, finalKey).Scan(&s.Provider, &s.Model, &s.APIKey, &updatedAt)
+	if err != nil {
+		return domain.AssistantUserSettings{}, err
+	}
+	s.UpdatedAt = domain.FormatTimeUTC(updatedAt)
+	return s, nil
+}
+
+// ── Chat Messages ────────────────────────────────────────────
+
+func (r *GuardianRepo) ListChatMessages(ctx context.Context, userID string, limit int) ([]domain.AssistantChatMessageDTO, error) {
+	if limit <= 0 {
+		limit = 30
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, role, content, created_at
+		FROM (
+			SELECT id, role, content, created_at
+			FROM assistant_messages
+			WHERE user_id = $1
+			ORDER BY created_at DESC, id DESC
+			LIMIT $2
+		) sub
+		ORDER BY created_at ASC, id ASC
+	`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]domain.AssistantChatMessageDTO, 0, limit)
+	for rows.Next() {
+		var m domain.AssistantChatMessageDTO
+		var createdAt time.Time
+		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &createdAt); err != nil {
+			return nil, err
+		}
+		m.CreatedAt = domain.FormatTimeUTC(createdAt)
+		items = append(items, m)
+	}
+	return items, rows.Err()
+}
+
+func (r *GuardianRepo) CreateChatMessage(ctx context.Context, userID, role, content string) (domain.AssistantChatMessageDTO, error) {
+	var m domain.AssistantChatMessageDTO
+	var createdAt time.Time
+	err := r.pool.QueryRow(ctx, `
+		INSERT INTO assistant_messages (user_id, role, content, created_at)
+		VALUES ($1, $2, $3, NOW())
+		RETURNING id, role, content, created_at
+	`, userID, role, content).Scan(&m.ID, &m.Role, &m.Content, &createdAt)
+	if err != nil {
+		return domain.AssistantChatMessageDTO{}, err
+	}
+	m.CreatedAt = domain.FormatTimeUTC(createdAt)
+	return m, nil
+}
+
+func (r *GuardianRepo) ClearChatMessages(ctx context.Context, userID string) error {
+	_, err := r.pool.Exec(ctx, `DELETE FROM assistant_messages WHERE user_id = $1`, userID)
+	return err
+}
+
+// ── Impulse Spend Logs & Decisions (Linked to Real Goals) ────
+
+func (r *GuardianRepo) ListRecentDecisions(ctx context.Context, userID string, limit int) ([]domain.GuardianImpulseLogDTO, error) {
 	if limit <= 0 {
 		limit = 10
 	}
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, user_id::text, item_description, amount::double precision, category_slug, ai_verdict, ai_message, user_decision, created_at
-		FROM guardian_impulse_logs
-		WHERE user_id = $1
-		ORDER BY created_at DESC, id DESC
+		SELECT l.id, l.user_id::text, l.item_description, l.amount::double precision,
+		       l.category_slug, l.ai_verdict, l.ai_message, l.user_decision,
+		       COALESCE(l.goal_id::text, ''), COALESCE(g.name, ''), l.created_at
+		FROM guardian_impulse_logs l
+		LEFT JOIN goals g ON g.id = l.goal_id
+		WHERE l.user_id = $1
+		ORDER BY l.created_at DESC, l.id DESC
 		LIMIT $2
 	`, userID, limit)
 	if err != nil {
@@ -165,10 +449,12 @@ func (r *GuardianRepo) ListRecentLogs(ctx context.Context, userID string, limit 
 			&dto.UserID,
 			&dto.ItemDescription,
 			&dto.Amount,
-			&dto.CategorySlug,
+			&dto.Category,
 			&dto.AIVerdict,
 			&dto.AIMessage,
 			&dto.UserDecision,
+			&dto.GoalID,
+			&dto.GoalName,
 			&createdAt,
 		); err != nil {
 			return nil, err
@@ -184,20 +470,28 @@ func (r *GuardianRepo) CreateImpulseLog(
 	ctx context.Context,
 	userID, description string,
 	amount float64,
-	categorySlug, aiVerdict, aiMessage string,
+	category, aiVerdict, aiMessage string,
 ) (domain.GuardianImpulseLogDTO, error) {
+	cat := strings.TrimSpace(category)
+	if len(cat) > 64 {
+		cat = cat[:64]
+	}
+	if cat == "" {
+		cat = "Geral"
+	}
+
 	var dto domain.GuardianImpulseLogDTO
 	var createdAt time.Time
 	err := r.pool.QueryRow(ctx, `
 		INSERT INTO guardian_impulse_logs (user_id, item_description, amount, category_slug, ai_verdict, ai_message, user_decision, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', NOW())
 		RETURNING id, user_id::text, item_description, amount::double precision, category_slug, ai_verdict, ai_message, user_decision, created_at
-	`, userID, description, amount, categorySlug, aiVerdict, aiMessage).Scan(
+	`, userID, description, amount, cat, aiVerdict, aiMessage).Scan(
 		&dto.ID,
 		&dto.UserID,
 		&dto.ItemDescription,
 		&dto.Amount,
-		&dto.CategorySlug,
+		&dto.Category,
 		&dto.AIVerdict,
 		&dto.AIMessage,
 		&dto.UserDecision,
@@ -211,16 +505,18 @@ func (r *GuardianRepo) CreateImpulseLog(
 	return dto, nil
 }
 
+// ConfirmDecision records SAVED or SPENT and, when SAVED with a real goalID,
+// atomically adds the saved amount to the user's real goal in `goals`.
 func (r *GuardianRepo) ConfirmDecision(
 	ctx context.Context,
 	userID string,
 	logID int64,
 	decision string,
-	questID *int64,
-) (domain.GuardianImpulseLogDTO, error) {
+	goalID string,
+) (domain.GuardianImpulseLogDTO, *domain.AssistantGoalStatusDTO, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return domain.GuardianImpulseLogDTO{}, err
+		return domain.GuardianImpulseLogDTO{}, nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -236,154 +532,90 @@ func (r *GuardianRepo) ConfirmDecision(
 		&dto.UserID,
 		&dto.ItemDescription,
 		&dto.Amount,
-		&dto.CategorySlug,
+		&dto.Category,
 		&dto.AIVerdict,
 		&dto.AIMessage,
 		&dto.UserDecision,
 		&createdAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.GuardianImpulseLogDTO{}, domain.ErrNotFound
+		return domain.GuardianImpulseLogDTO{}, nil, domain.ErrNotFound
 	}
 	if err != nil {
-		return domain.GuardianImpulseLogDTO{}, err
+		return domain.GuardianImpulseLogDTO{}, nil, err
 	}
 
-	previousDecision := dto.UserDecision
-	if previousDecision == "PENDING" {
-		_, err = tx.Exec(ctx, `
-			UPDATE guardian_impulse_logs
-			SET user_decision = $3
-			WHERE id = $1 AND user_id = $2
-		`, logID, userID, decision)
-		if err != nil {
-			return domain.GuardianImpulseLogDTO{}, err
+	var updatedGoal *domain.AssistantGoalStatusDTO
+	trimmedGoalID := strings.TrimSpace(goalID)
+
+	if dto.UserDecision == "PENDING" {
+		if decision == "SAVED" && trimmedGoalID != "" {
+			var g domain.AssistantGoalStatusDTO
+			var due *time.Time
+			err = tx.QueryRow(ctx, `
+				UPDATE goals
+				SET current = current + $3, updated_at = NOW()
+				WHERE id = $1::uuid AND user_id = $2
+				RETURNING id::text, name, target::double precision, current::double precision, due_date
+			`, trimmedGoalID, userID, dto.Amount).Scan(&g.ID, &g.Name, &g.Target, &g.Current, &due)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return domain.GuardianImpulseLogDTO{}, nil, errors.New("selected goal not found")
+			}
+			if err != nil {
+				return domain.GuardianImpulseLogDTO{}, nil, err
+			}
+			if due != nil {
+				g.DueDate = due.Format("2006-01-02")
+			}
+			g.ComputeProgress()
+			updatedGoal = &g
+			dto.GoalID = g.ID
+			dto.GoalName = g.Name
+
+			_, err = tx.Exec(ctx, `
+				UPDATE guardian_impulse_logs
+				SET user_decision = $3, goal_id = $4::uuid
+				WHERE id = $1 AND user_id = $2
+			`, logID, userID, decision, g.ID)
+			if err != nil {
+				return domain.GuardianImpulseLogDTO{}, nil, err
+			}
+		} else {
+			_, err = tx.Exec(ctx, `
+				UPDATE guardian_impulse_logs
+				SET user_decision = $3
+				WHERE id = $1 AND user_id = $2
+			`, logID, userID, decision)
+			if err != nil {
+				return domain.GuardianImpulseLogDTO{}, nil, err
+			}
 		}
 		dto.UserDecision = decision
-
-		switch decision {
-		case "SPENT":
-			_, err = tx.Exec(ctx, `
-				UPDATE guardian_envelopes
-				SET spent_amount = spent_amount + $3, updated_at = NOW()
-				WHERE user_id = $1 AND slug = $2
-			`, userID, dto.CategorySlug, dto.Amount)
-			if err != nil {
-				return domain.GuardianImpulseLogDTO{}, err
-			}
-		case "SAVED":
-			if questID != nil && *questID > 0 {
-				_, err = tx.Exec(ctx, `
-					UPDATE guardian_quests
-					SET current_value = current_value + CASE
-						WHEN unit_type = 'SHARES' AND unit_price_ref > 0 THEN ROUND(($3 / unit_price_ref)::numeric, 2)
-						ELSE $3::numeric
-					END
-					WHERE id = $1 AND user_id = $2
-				`, *questID, userID, dto.Amount)
-				if err != nil {
-					return domain.GuardianImpulseLogDTO{}, err
-				}
-			} else {
-				// By default, add saved impulse equivalent shares to the FII quest thermometer
-				_, err = tx.Exec(ctx, `
-					UPDATE guardian_quests
-					SET current_value = current_value + CASE
-						WHEN unit_type = 'SHARES' AND unit_price_ref > 0 THEN ROUND(($2 / unit_price_ref)::numeric, 2)
-						ELSE $2::numeric
-					END
-					WHERE user_id = $1 AND unit_type = 'SHARES'
-				`, userID, dto.Amount)
-				if err != nil {
-					return domain.GuardianImpulseLogDTO{}, err
-				}
-			}
-		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return domain.GuardianImpulseLogDTO{}, err
+		return domain.GuardianImpulseLogDTO{}, nil, err
 	}
 
 	dto.CreatedAt = domain.FormatTimeUTC(createdAt)
 	enrichImpulseLogFromMessage(&dto)
-	return dto, nil
-}
-
-func (r *GuardianRepo) AddExpenseToEnvelope(ctx context.Context, userID, slug string, amount float64) (domain.GuardianEnvelopeDTO, error) {
-	if err := r.EnsureSeeded(ctx, userID); err != nil {
-		return domain.GuardianEnvelopeDTO{}, err
-	}
-
-	var dto domain.GuardianEnvelopeDTO
-	var updatedAt time.Time
-	err := r.pool.QueryRow(ctx, `
-		UPDATE guardian_envelopes
-		SET spent_amount = spent_amount + $3, updated_at = NOW()
-		WHERE user_id = $1 AND slug = $2
-		RETURNING id, user_id::text, slug, name, limit_amount::double precision, spent_amount::double precision, reset_cycle, updated_at
-	`, userID, slug, amount).Scan(
-		&dto.ID,
-		&dto.UserID,
-		&dto.Slug,
-		&dto.Name,
-		&dto.LimitAmount,
-		&dto.SpentAmount,
-		&dto.ResetCycle,
-		&updatedAt,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.GuardianEnvelopeDTO{}, domain.ErrNotFound
-	}
-	if err != nil {
-		return domain.GuardianEnvelopeDTO{}, err
-	}
-	dto.UpdatedAt = domain.FormatTimeUTC(updatedAt)
-	dto.ComputeEnvelopeHP()
-	return dto, nil
-}
-
-func (r *GuardianRepo) ResolveDefaultUserID(ctx context.Context, preferredUserID string) (string, error) {
-	if preferredUserID != "" {
-		var id string
-		err := r.pool.QueryRow(ctx, `SELECT id::text FROM users WHERE id::text = $1 LIMIT 1`, preferredUserID).Scan(&id)
-		if err == nil {
-			return id, nil
-		}
-	}
-	var id string
-	err := r.pool.QueryRow(ctx, `
-		SELECT id::text FROM users
-		WHERE email NOT LIKE 'legacy-%@gofund.local'
-		ORDER BY created_at ASC
-		LIMIT 1
-	`).Scan(&id)
-	if err == nil {
-		return id, nil
-	}
-	err = r.pool.QueryRow(ctx, `SELECT id::text FROM users ORDER BY created_at ASC LIMIT 1`).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", domain.ErrNotFound
-	}
-	return id, err
+	return dto, updatedGoal, nil
 }
 
 func enrichImpulseLogFromMessage(dto *domain.GuardianImpulseLogDTO) {
-	if dto.FIIEquivalentShares == 0 && dto.Amount > 0 {
-		dto.FIIEquivalentShares = int(math.Floor(dto.Amount / domain.GuardianFIIRefPrice))
+	if dto == nil || strings.TrimSpace(dto.AIMessage) == "" {
+		return
 	}
 	var parsed struct {
-		Headline            string `json:"headline"`
-		Argument            string `json:"argument"`
-		FIIEquivalentShares int    `json:"fii_equivalent_shares"`
+		Headline string `json:"headline"`
+		Argument string `json:"argument"`
 	}
-	if err := json.Unmarshal([]byte(dto.AIMessage), &parsed); err == nil && (parsed.Headline != "" || parsed.Argument != "") {
+	if err := json.Unmarshal([]byte(dto.AIMessage), &parsed); err == nil {
 		dto.Headline = parsed.Headline
 		dto.Argument = parsed.Argument
-		if parsed.FIIEquivalentShares > 0 {
-			dto.FIIEquivalentShares = parsed.FIIEquivalentShares
-		}
-	} else {
-		dto.Argument = dto.AIMessage
 	}
+}
+
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
 }

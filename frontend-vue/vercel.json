@@ -13,7 +13,7 @@
             "destination": "/legacy/:path*"
         },
         {
-            "source": "/((?!assets|legacy|favicon|manifest|sw).*)",
+            "source": "/((?!assets/|legacy/|favicon|manifest\\.json|sw\\.js|pwa-.*\\.png).*)",
             "destination": "/index.html"
         }
     ],

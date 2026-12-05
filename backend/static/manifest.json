@@ -1,16 +1,38 @@
 {
-  "name": "GoFund",
+  "id": "/",
+  "name": "GoFund — Gestão Financeira",
   "short_name": "GoFund",
-  "description": "Gestao financeira pessoal",
+  "description": "Gestão financeira pessoal, orçamentos mensais e semanais, metas e Assistente Financeiro IA",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#060a14",
-  "theme_color": "#060a14",
+  "background_color": "#0b1120",
+  "theme_color": "#5e7fff",
+  "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

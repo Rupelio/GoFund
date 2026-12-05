@@ -75,8 +75,8 @@ func New(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
 	meH := handler.NewMeHandler(userRepo, timeout)
 	logH := handler.NewLogHandler(logger)
 	summaryH := handler.NewSummaryHandler(txnRepo, emailSender, timeout)
-	guardianSvc := guardian.NewService(guardianRepo, cfg.GeminiAPIKey, nil)
-	guardianH := handler.NewGuardianHandler(guardianSvc, cfg.GuardianWebhookToken, timeout)
+	assistantSvc := guardian.NewService(guardianRepo, cfg, nil)
+	assistantH := handler.NewGuardianHandler(assistantSvc, timeout)
 
 	// ── Router ───────────────────────────────────────────────
 	r := chi.NewRouter()
@@ -115,12 +115,6 @@ func New(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
 		api.Group(func(lg chi.Router) {
 			lg.Use(logLimiter.Limit)
 			lg.Post("/log", logH.Handle)
-		})
-
-		// Guardian Quick-Expense Webhook (authenticated via X-Guardian-Token header)
-		api.Group(func(wh chi.Router) {
-			wh.Use(apiLimiter.Limit)
-			wh.Post("/guardian/webhook/quick-expense", guardianH.QuickExpenseWebhook)
 		})
 
 		// Authenticated routes
@@ -190,10 +184,21 @@ func New(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
 				ri.Post("/assets/{id}/quote", investmentH.RefreshAssetQuote)
 			})
 
+			priv.Route("/assistant", func(ra chi.Router) {
+				ra.Get("/overview", assistantH.Overview)
+				ra.Post("/chat", assistantH.Chat)
+				ra.Delete("/chat", assistantH.ClearChat)
+				ra.Put("/settings", assistantH.UpdateSettings)
+				ra.Post("/settings/test", assistantH.TestSettings)
+				ra.Post("/evaluate-spend", assistantH.EvaluateSpend)
+				ra.Post("/confirm-decision", assistantH.ConfirmDecision)
+			})
+
+			// Legacy aliases kept for backwards compatibility
 			priv.Route("/guardian", func(rgd chi.Router) {
-				rgd.Get("/dashboard", guardianH.Dashboard)
-				rgd.Post("/evaluate-spend", guardianH.EvaluateSpend)
-				rgd.Post("/confirm-decision", guardianH.ConfirmDecision)
+				rgd.Get("/dashboard", assistantH.Overview)
+				rgd.Post("/evaluate-spend", assistantH.EvaluateSpend)
+				rgd.Post("/confirm-decision", assistantH.ConfirmDecision)
 			})
 		})
 	})

@@ -3,28 +3,29 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth.js'
 import { useAppStore } from '../../stores/app.js'
+import { usePwaInstall } from '../../composables/usePwaInstall.js'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const app = useAppStore()
-
-const navItems = [
-  { name: 'dashboard', label: 'Dashboard', icon: 'grid' },
-  { name: 'guardian', label: 'Guardião IA', icon: 'shield' },
-  { name: 'transactions', label: 'Movimentações', icon: 'arrows' },
-  { name: 'accounts', label: 'Contas', icon: 'card' },
-  { name: 'budgets', label: 'Orçamento', icon: 'pie' },
-  { name: 'goals', label: 'Metas', icon: 'target' },
-  { name: 'projection', label: 'Projeção', icon: 'bar' },
-  { name: 'settings', label: 'Configurações', icon: 'gear' },
-]
+const { canPromptInstall, isStandalone, installPwa } = usePwaInstall()
 
 const currentPage = computed(() => route.name)
 
 function navigate(name) {
   router.push({ name })
   app.closeSidebar()
+}
+
+async function handleInstallClick() {
+  const result = await installPwa()
+  if (result === 'installed') {
+    app.showMessage('GoFund instalado no seu dispositivo!', 'success')
+  } else if (result === 'guide') {
+    router.push({ name: 'settings', hash: '#instalar-app' })
+    app.closeSidebar()
+  }
 }
 
 function logout() {
@@ -34,14 +35,11 @@ function logout() {
 </script>
 
 <template>
-  <!-- Exact same HTML from legacy index.html lines 71-89 -->
   <aside class="sidebar" :class="{ 'is-open': app.sidebarOpen }">
     <div class="logo-block"><svg class="logo-hex" width="28" height="32" viewBox="0 0 28 32"><defs><linearGradient id="hxg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#9e8bff"/><stop offset="100%" stop-color="#5e7fff"/></linearGradient></defs><polygon points="14,0 27,8 27,24 14,32 1,24 1,8" fill="url(#hxg)"/></svg><p>GOFUND</p></div>
     <nav class="sidebar-nav">
       <!-- Dashboard -->
       <a href="#" :class="{ 'is-active': currentPage === 'dashboard' }" @click.prevent="navigate('dashboard')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Dashboard</a>
-      <!-- Guardião Financeiro -->
-      <a href="#" :class="{ 'is-active': currentPage === 'guardian' }" @click.prevent="navigate('guardian')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>Guardião &amp; Roberto</a>
       <!-- Movimentações -->
       <a href="#" :class="{ 'is-active': currentPage === 'transactions' }" @click.prevent="navigate('transactions')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="9" x2="20" y2="9"/><polyline points="8 5 4 9 8 13"/><line x1="20" y1="16" x2="4" y2="16"/><polyline points="16 12 20 16 16 20"/></svg>Movimentações</a>
       <!-- Contas -->
@@ -60,6 +58,11 @@ function logout() {
       <a href="#" :class="{ 'is-active': currentPage === 'installments' }" @click.prevent="navigate('installments')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>Parcelas</a>
       <!-- Configurações -->
       <a href="#" :class="{ 'is-active': currentPage === 'settings' }" @click.prevent="navigate('settings')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Configurações</a>
+      <!-- Instalar no Celular (PWA) -->
+      <a v-if="!isStandalone" href="#" class="pwa-install-nav" @click.prevent="handleInstallClick">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        {{ canPromptInstall ? 'Instalar App' : 'Usar no Celular' }}
+      </a>
     </nav>
     <div class="sidebar-user">
       <div class="user-chip">{{ auth.userInitial }}</div>

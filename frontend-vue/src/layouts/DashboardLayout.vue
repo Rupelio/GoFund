@@ -8,6 +8,7 @@ import { useConfirm } from '../composables/useConfirm.js'
 import { formatCurrency } from '../helpers.js'
 import AppSidebar from '../components/layout/AppSidebar.vue'
 import AppTopbar from '../components/layout/AppTopbar.vue'
+import AssistantWidget from '../components/AssistantWidget.vue'
 
 const auth = useAuthStore()
 const data = useDataStore()
@@ -179,7 +180,7 @@ function handleKeydown(e) {
   }
   if (e.key === 'g' || e.key === 'G') {
     e.preventDefault()
-    router.push({ name: 'guardian' })
+    window.dispatchEvent(new CustomEvent('gofund-toggle-assistant'))
     return
   }
 }
@@ -487,6 +488,9 @@ async function undoLastImportBatch() {
         <RouterView />
       </div>
     </main>
+
+    <!-- Floating AI Chatbot Widget (available across all pages) -->
+    <AssistantWidget />
 
     <!-- Drop Zone Overlay -->
     <div v-if="showDropZone" class="dialog-backdrop" style="display:flex;align-items:center;justify-content:center;pointer-events:none">

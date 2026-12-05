@@ -28,10 +28,13 @@ type budgetRow struct {
 }
 
 func (r *budgetRow) targets() []any {
-	return []any{&r.dto.ID, &r.dto.Category, &r.dto.Limit, &r.createdAt, &r.updatedAt}
+	return []any{&r.dto.ID, &r.dto.Category, &r.dto.Limit, &r.dto.Period, &r.createdAt, &r.updatedAt}
 }
 
 func (r *budgetRow) toDTO() domain.BudgetDTO {
+	if r.dto.Period == "" {
+		r.dto.Period = "monthly"
+	}
 	r.dto.CreatedAt = domain.FormatTimeUTC(r.createdAt)
 	r.dto.UpdatedAt = domain.FormatTimeUTC(r.updatedAt)
 	return r.dto
@@ -45,7 +48,7 @@ func (r *BudgetRepo) List(ctx context.Context, userID string, limit, offset int)
 	}
 
 	rows, err := r.pool.Query(ctx,
-		`SELECT id::text, category, limit_amount::double precision, created_at, updated_at
+		`SELECT id::text, category, limit_amount::double precision, COALESCE(period, 'monthly'), created_at, updated_at
 		 FROM budgets WHERE user_id = $1 ORDER BY category ASC LIMIT $2 OFFSET $3`,
 		userID, limit, offset,
 	)
@@ -68,7 +71,7 @@ func (r *BudgetRepo) List(ctx context.Context, userID string, limit, offset int)
 // ListAll returns all budgets for bootstrap.
 func (r *BudgetRepo) ListAll(ctx context.Context, userID string) ([]domain.BudgetDTO, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id::text, category, limit_amount::double precision, created_at, updated_at
+		`SELECT id::text, category, limit_amount::double precision, COALESCE(period, 'monthly'), created_at, updated_at
 		 FROM budgets WHERE user_id = $1 ORDER BY category ASC`,
 		userID,
 	)
@@ -94,13 +97,17 @@ func (r *BudgetRepo) Create(ctx context.Context, userID string, p domain.BudgetP
 	if id == "" {
 		id = domain.MustUUID()
 	}
+	period := p.Period
+	if period == "" {
+		period = "monthly"
+	}
 
 	var createdAt, updatedAt time.Time
 	err := r.pool.QueryRow(ctx,
-		`INSERT INTO budgets (id, user_id, category, limit_amount, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, NOW(), NOW())
+		`INSERT INTO budgets (id, user_id, category, limit_amount, period, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
 		 RETURNING created_at, updated_at`,
-		id, userID, p.Category, p.Limit,
+		id, userID, p.Category, p.Limit, period,
 	).Scan(&createdAt, &updatedAt)
 
 	if err != nil {
@@ -112,19 +119,24 @@ func (r *BudgetRepo) Create(ctx context.Context, userID string, p domain.BudgetP
 	}
 
 	return domain.BudgetDTO{
-		ID: id, Category: p.Category, Limit: p.Limit,
+		ID: id, Category: p.Category, Limit: p.Limit, Period: period,
 		CreatedAt: domain.FormatTimeUTC(createdAt), UpdatedAt: domain.FormatTimeUTC(updatedAt),
 	}, nil
 }
 
 // Update modifies an existing budget.
 func (r *BudgetRepo) Update(ctx context.Context, id, userID string, p domain.BudgetPayload) (domain.BudgetDTO, error) {
+	period := p.Period
+	if period == "" {
+		period = "monthly"
+	}
+
 	var createdAt, updatedAt time.Time
 	err := r.pool.QueryRow(ctx,
-		`UPDATE budgets SET category = $3, limit_amount = $4, updated_at = NOW()
+		`UPDATE budgets SET category = $3, limit_amount = $4, period = $5, updated_at = NOW()
 		 WHERE id = $1 AND user_id = $2
 		 RETURNING created_at, updated_at`,
-		id, userID, p.Category, p.Limit,
+		id, userID, p.Category, p.Limit, period,
 	).Scan(&createdAt, &updatedAt)
 
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -139,7 +151,7 @@ func (r *BudgetRepo) Update(ctx context.Context, id, userID string, p domain.Bud
 	}
 
 	return domain.BudgetDTO{
-		ID: id, Category: p.Category, Limit: p.Limit,
+		ID: id, Category: p.Category, Limit: p.Limit, Period: period,
 		CreatedAt: domain.FormatTimeUTC(createdAt), UpdatedAt: domain.FormatTimeUTC(updatedAt),
 	}, nil
 }
