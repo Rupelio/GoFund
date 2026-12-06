@@ -148,6 +148,26 @@ func (h *GuardianHandler) TestSettings(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, res)
 }
 
+// ListModels handles POST /api/assistant/models.
+func (h *GuardianHandler) ListModels(w http.ResponseWriter, r *http.Request) {
+	user, ok := MustCurrentUser(w, r)
+	if !ok {
+		return
+	}
+
+	var payload domain.ListAIModelsPayload
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	res := h.svc.ListProviderModels(ctx, user.ID, payload)
+	WriteJSON(w, http.StatusOK, res)
+}
+
 // EvaluateSpend handles POST /api/assistant/evaluate-spend (and legacy POST /api/guardian/evaluate-spend).
 func (h *GuardianHandler) EvaluateSpend(w http.ResponseWriter, r *http.Request) {
 	user, ok := MustCurrentUser(w, r)

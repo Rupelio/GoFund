@@ -156,6 +156,22 @@ type TestAISettingsResponse struct {
 	Error    string `json:"error,omitempty"`
 }
 
+type ListAIModelsPayload struct {
+	Provider string `json:"provider"`
+	APIKey   string `json:"api_key,omitempty"`
+}
+
+type AIModelOptionDTO struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+type ListAIModelsResponse struct {
+	Provider string             `json:"provider"`
+	Models   []AIModelOptionDTO `json:"models"`
+	Error    string             `json:"error,omitempty"`
+}
+
 // ── Spend Evaluation & Decision Payloads ─────────────────────
 
 type EvaluateSpendPayload struct {

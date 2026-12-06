@@ -60,40 +60,43 @@ const decisionToast = ref(null)
 
 // AI Settings
 const settingsForm = ref({
-  provider: 'gemini',
+  provider: 'groq',
   model: '',
   api_key: '',
 })
+const availableModels = ref([])
+const loadingModels = ref(false)
+const modelsError = ref('')
 const testResult = ref(null)
 
 const providerOptions = [
   {
-    id: 'gemini',
-    name: 'Google Gemini (Gratuito)',
-    defaultModel: 'gemini-2.5-flash',
-    keyHint: 'Gere grátis em aistudio.google.com/apikey',
-    url: 'https://aistudio.google.com/apikey',
-  },
-  {
     id: 'groq',
-    name: 'Groq — Llama 3.3 (Gratuito e rápido)',
-    defaultModel: 'llama-3.3-70b-versatile',
+    name: 'Groq (Gratuito / Ultra-rápido)',
+    defaultModel: 'openai/gpt-oss-20b',
     keyHint: 'Gere grátis em console.groq.com/keys',
     url: 'https://console.groq.com/keys',
   },
   {
+    id: 'openrouter',
+    name: 'OpenRouter (Gratuito — openrouter/free)',
+    defaultModel: 'openrouter/free',
+    keyHint: 'Gere grátis em openrouter.ai/keys (use openrouter/free)',
+    url: 'https://openrouter.ai/keys',
+  },
+  {
+    id: 'gemini',
+    name: 'Google Gemini (API Key com créditos/free tier)',
+    defaultModel: 'gemini-2.5-flash',
+    keyHint: 'Chave em aistudio.google.com/apikey (pode exigir billing)',
+    url: 'https://aistudio.google.com/apikey',
+  },
+  {
     id: 'openai',
-    name: 'OpenAI (GPT-4o mini)',
+    name: 'OpenAI (GPT)',
     defaultModel: 'gpt-4o-mini',
     keyHint: 'Gere em platform.openai.com/api-keys',
     url: 'https://platform.openai.com/api-keys',
-  },
-  {
-    id: 'openrouter',
-    name: 'OpenRouter',
-    defaultModel: 'google/gemini-2.0-flash-exp:free',
-    keyHint: 'Gere em openrouter.ai/keys',
-    url: 'https://openrouter.ai/keys',
   },
 ]
 
@@ -253,12 +256,39 @@ function toggleWidget() {
 
 function openSettingsTab() {
   testResult.value = null
+  modelsError.value = ''
   settingsForm.value = {
-    provider: aiStatus.value.provider || 'gemini',
+    provider: aiStatus.value.provider || 'groq',
     model: aiStatus.value.model || '',
     api_key: '',
   }
   activeTab.value = 'settings'
+  loadProviderModels()
+}
+
+async function loadProviderModels() {
+  if (!auth.token || loadingModels.value) return
+  loadingModels.value = true
+  modelsError.value = ''
+  try {
+    const res = await assistantApi.listModels(auth.token, {
+      provider: settingsForm.value.provider,
+      api_key: settingsForm.value.api_key,
+    })
+    availableModels.value = res.models || []
+    modelsError.value = res.error || ''
+    // If current selected model isn't in the live list, auto-select the first available model
+    if (availableModels.value.length > 0) {
+      const exists = availableModels.value.some(m => m.id === settingsForm.value.model)
+      if (!exists) {
+        settingsForm.value.model = availableModels.value[0].id
+      }
+    }
+  } catch (err) {
+    modelsError.value = err.message || 'Não foi possível buscar modelos.'
+  } finally {
+    loadingModels.value = false
+  }
 }
 
 // ── Chat Actions ─────────────────────────────────────────────
@@ -406,6 +436,7 @@ function verdictLabel(verdict) {
 function onProviderChange() {
   settingsForm.value.model = selectedProviderInfo.value.defaultModel
   testResult.value = null
+  loadProviderModels()
 }
 
 async function handleTestAI() {
@@ -578,7 +609,7 @@ onUnmounted(() => {
         <div v-if="activeTab === 'chat'" class="ai-tab-body chat-body">
           <!-- Subtle notice when no external LLM key is configured -->
           <div v-if="loaded && !aiStatus.configured" class="ai-key-strip">
-            <span>Modo local ativo. Conecte Gemini ou Groq grátis para IA completa.</span>
+            <span>Modo local ativo. Conecte Groq ou OpenRouter grátis para IA completa.</span>
             <button type="button" class="link-btn" @click="openSettingsTab">Configurar</button>
           </div>
 
@@ -760,7 +791,7 @@ onUnmounted(() => {
             <button type="button" class="link-btn" @click="activeTab = 'chat'">← Voltar ao chat</button>
           </div>
           <p class="tab-intro">
-            Use uma chave gratuita do <strong>Google Gemini</strong> ou <strong>Groq</strong> (ou OpenAI / OpenRouter) para liberar conversas com IA completa.
+            Conecte sua chave do <strong>Groq</strong> ou <strong>OpenRouter</strong> (plano gratuito com <code>openrouter/free</code>), ou Gemini / OpenAI. Os modelos disponíveis na sua conta são carregados automaticamente.
           </p>
 
           <div class="settings-fields">
@@ -772,26 +803,37 @@ onUnmounted(() => {
             </label>
 
             <label>
-              <span>Modelo (opcional)</span>
-              <input
-                v-model="settingsForm.model"
-                type="text"
-                :placeholder="selectedProviderInfo.defaultModel"
-              />
-            </label>
-
-            <label>
               <span>Chave de API</span>
               <input
                 v-model="settingsForm.api_key"
                 type="password"
                 autocomplete="off"
                 :placeholder="aiStatus.has_user_key ? `Atual: ${aiStatus.key_preview} (vazio mantém)` : 'Cole sua API Key'"
+                @blur="settingsForm.api_key.trim() && loadProviderModels()"
               />
               <small>
                 {{ selectedProviderInfo.keyHint }} —
                 <a :href="selectedProviderInfo.url" target="_blank" rel="noopener noreferrer">Gerar chave</a>
               </small>
+            </label>
+
+            <label>
+              <span class="model-label-row">
+                <span>Modelo ativo na sua conta</span>
+                <button type="button" class="link-btn" :disabled="loadingModels" @click="loadProviderModels">
+                  {{ loadingModels ? 'Buscando...' : '↻ Atualizar lista' }}
+                </button>
+              </span>
+              <select v-if="availableModels.length" v-model="settingsForm.model">
+                <option v-for="m in availableModels" :key="m.id" :value="m.id">{{ m.label }}</option>
+              </select>
+              <input
+                v-else
+                v-model="settingsForm.model"
+                type="text"
+                :placeholder="selectedProviderInfo.defaultModel"
+              />
+              <small v-if="modelsError" style="color:#f59e0b">{{ modelsError }}</small>
             </label>
           </div>
 
@@ -1353,6 +1395,13 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
+}
+
+.model-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
 }
 
 .settings-fields small {

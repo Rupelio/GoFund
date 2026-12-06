@@ -75,11 +75,11 @@ func NewService(
 func DefaultModelForProvider(provider string) string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case ProviderGroq:
-		return "llama-3.3-70b-versatile"
+		return "openai/gpt-oss-20b"
 	case ProviderOpenAI:
 		return "gpt-4o-mini"
 	case ProviderOpenRouter:
-		return "google/gemini-2.0-flash-exp:free"
+		return "openrouter/free"
 	default:
 		return "gemini-2.5-flash"
 	}
@@ -371,6 +371,252 @@ func (s *Service) TestSettings(ctx context.Context, userID string, payload domai
 		Model:    model,
 		Reply:    strings.TrimSpace(reply),
 	}
+}
+
+// ListProviderModels queries the live model list accessible by the user's API key.
+func (s *Service) ListProviderModels(ctx context.Context, userID string, payload domain.ListAIModelsPayload) domain.ListAIModelsResponse {
+	prov := NormalizeProvider(payload.Provider)
+	apiKey := strings.TrimSpace(payload.APIKey)
+	if apiKey == "" {
+		resolved := s.resolveCredentials(ctx, userID)
+		if resolved.APIKey != "" && (payload.Provider == "" || resolved.Provider == prov) {
+			apiKey = resolved.APIKey
+		}
+	}
+
+	if prov == ProviderOpenRouter {
+		models, err := s.fetchOpenRouterModels(ctx, apiKey)
+		if err != nil {
+			return domain.ListAIModelsResponse{
+				Provider: prov,
+				Models: []domain.AIModelOptionDTO{
+					{ID: "openrouter/free", Label: "openrouter/free (Roteador Automático Gratuito)"},
+				},
+				Error: err.Error(),
+			}
+		}
+		return domain.ListAIModelsResponse{Provider: prov, Models: models}
+	}
+
+	if apiKey == "" {
+		return domain.ListAIModelsResponse{
+			Provider: prov,
+			Models:   defaultModelsFallback(prov),
+		}
+	}
+
+	var models []domain.AIModelOptionDTO
+	var err error
+	if prov == ProviderGemini {
+		models, err = s.fetchGeminiModels(ctx, apiKey)
+	} else {
+		models, err = s.fetchOpenAICompatibleModels(ctx, prov, apiKey)
+	}
+	if err != nil || len(models) == 0 {
+		errMsg := ""
+		if err != nil {
+			errMsg = err.Error()
+		}
+		return domain.ListAIModelsResponse{
+			Provider: prov,
+			Models:   defaultModelsFallback(prov),
+			Error:    errMsg,
+		}
+	}
+	return domain.ListAIModelsResponse{Provider: prov, Models: models}
+}
+
+func defaultModelsFallback(provider string) []domain.AIModelOptionDTO {
+	switch provider {
+	case ProviderGroq:
+		return []domain.AIModelOptionDTO{
+			{ID: "openai/gpt-oss-20b", Label: "openai/gpt-oss-20b"},
+			{ID: "openai/gpt-oss-120b", Label: "openai/gpt-oss-120b"},
+			{ID: "llama-3.1-8b-instant", Label: "llama-3.1-8b-instant"},
+			{ID: "qwen/qwen3-32b", Label: "qwen/qwen3-32b"},
+		}
+	case ProviderOpenRouter:
+		return []domain.AIModelOptionDTO{
+			{ID: "openrouter/free", Label: "openrouter/free (Automático Gratuito)"},
+		}
+	case ProviderOpenAI:
+		return []domain.AIModelOptionDTO{
+			{ID: "gpt-4o-mini", Label: "gpt-4o-mini"},
+			{ID: "gpt-4.1-mini", Label: "gpt-4.1-mini"},
+		}
+	default:
+		return []domain.AIModelOptionDTO{
+			{ID: "gemini-2.5-flash", Label: "gemini-2.5-flash"},
+			{ID: "gemini-2.5-flash-lite", Label: "gemini-2.5-flash-lite"},
+		}
+	}
+}
+
+func (s *Service) fetchOpenAICompatibleModels(ctx context.Context, provider, apiKey string) ([]domain.AIModelOptionDTO, error) {
+	endpoint := "https://api.openai.com/v1/models"
+	if provider == ProviderGroq {
+		endpoint = "https://api.groq.com/openai/v1/models"
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("%s retornou HTTP %d: %s", provider, resp.StatusCode, extractProviderError(body))
+	}
+
+	var parsed struct {
+		Data []struct {
+			ID     string `json:"id"`
+			Active *bool  `json:"active,omitempty"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, err
+	}
+
+	models := make([]domain.AIModelOptionDTO, 0, len(parsed.Data))
+	for _, m := range parsed.Data {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
+			continue
+		}
+		if m.Active != nil && !*m.Active {
+			continue
+		}
+		lower := strings.ToLower(id)
+		// Skip non-chat models (audio, tts, embeddings, moderation, guard)
+		if containsAny(lower, "whisper", "tts", "audio", "embedding", "moderation", "dall-e", "image", "sora", "guard", "safeguard", "playai", "orpheus", "transcribe", "realtime") {
+			continue
+		}
+		if provider == ProviderOpenAI && !strings.HasPrefix(lower, "gpt-") && !strings.HasPrefix(lower, "o1") && !strings.HasPrefix(lower, "o3") && !strings.HasPrefix(lower, "o4") {
+			continue
+		}
+		models = append(models, domain.AIModelOptionDTO{ID: id, Label: id})
+	}
+	return models, nil
+}
+
+func (s *Service) fetchOpenRouterModels(ctx context.Context, apiKey string) ([]domain.AIModelOptionDTO, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://openrouter.ai/api/v1/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("openrouter retornou HTTP %d: %s", resp.StatusCode, extractProviderError(body))
+	}
+
+	var parsed struct {
+		Data []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, err
+	}
+
+	models := []domain.AIModelOptionDTO{
+		{ID: "openrouter/free", Label: "openrouter/free (Automático Gratuito — Recomendado)"},
+	}
+	for _, m := range parsed.Data {
+		if strings.HasSuffix(m.ID, ":free") {
+			label := m.ID
+			if m.Name != "" {
+				label = m.Name + " (" + m.ID + ")"
+			}
+			models = append(models, domain.AIModelOptionDTO{ID: m.ID, Label: label})
+			if len(models) >= 25 {
+				break
+			}
+		}
+	}
+	return models, nil
+}
+
+func (s *Service) fetchGeminiModels(ctx context.Context, apiKey string) ([]domain.AIModelOptionDTO, error) {
+	endpoint := "https://generativelanguage.googleapis.com/v1beta/models?key=" + apiKey
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("gemini retornou HTTP %d: %s", resp.StatusCode, extractProviderError(body))
+	}
+
+	var parsed struct {
+		Models []struct {
+			Name                       string   `json:"name"`
+			DisplayName                string   `json:"displayName"`
+			SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, err
+	}
+
+	models := make([]domain.AIModelOptionDTO, 0, len(parsed.Models))
+	for _, m := range parsed.Models {
+		supportsChat := false
+		for _, method := range m.SupportedGenerationMethods {
+			if method == "generateContent" {
+				supportsChat = true
+				break
+			}
+		}
+		if !supportsChat {
+			continue
+		}
+		id := strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
+		lower := strings.ToLower(id)
+		if !strings.Contains(lower, "gemini") || containsAny(lower, "embedding", "tts", "image", "audio", "aqa") {
+			continue
+		}
+		label := id
+		if m.DisplayName != "" {
+			label = m.DisplayName + " (" + id + ")"
+		}
+		models = append(models, domain.AIModelOptionDTO{ID: id, Label: label})
+	}
+	return models, nil
 }
 
 // ── Spend Evaluation & Decision ──────────────────────────────

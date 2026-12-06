@@ -21,6 +21,10 @@ export const assistantApi = {
     return api.post('/api/assistant/settings/test', payload, { token })
   },
 
+  listModels(token, payload) {
+    return api.post('/api/assistant/models', payload, { token })
+  },
+
   evaluateSpend(token, payload) {
     return api.post('/api/assistant/evaluate-spend', payload, { token })
   },

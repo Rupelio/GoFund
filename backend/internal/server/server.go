@@ -190,6 +190,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
 				ra.Delete("/chat", assistantH.ClearChat)
 				ra.Put("/settings", assistantH.UpdateSettings)
 				ra.Post("/settings/test", assistantH.TestSettings)
+				ra.Post("/models", assistantH.ListModels)
 				ra.Post("/evaluate-spend", assistantH.EvaluateSpend)
 				ra.Post("/confirm-decision", assistantH.ConfirmDecision)
 			})
