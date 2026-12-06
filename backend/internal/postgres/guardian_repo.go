@@ -94,7 +94,7 @@ func (r *GuardianRepo) GetUserFinancialSnapshot(ctx context.Context, userID stri
 	// 2. Monthly income / expense / investment totals
 	err = r.pool.QueryRow(ctx, `
 		SELECT
-			COALESCE(SUM(CASE WHEN type = 'receita' THEN amount ELSE 0 END), 0)::double precision,
+			COALESCE(SUM(CASE WHEN type = 'receita' AND LOWER(TRIM(description)) <> 'saldo inicial' THEN amount ELSE 0 END), 0)::double precision,
 			COALESCE(SUM(CASE WHEN type = 'despesa' THEN amount ELSE 0 END), 0)::double precision,
 			COALESCE(SUM(CASE WHEN type = 'investimento' THEN amount ELSE 0 END), 0)::double precision
 		FROM transactions
@@ -119,7 +119,14 @@ func (r *GuardianRepo) GetUserFinancialSnapshot(ctx context.Context, userID stri
 			a.name,
 			a.type,
 			(
-				a.initial_balance
+				CASE
+					WHEN EXISTS (
+						SELECT 1 FROM transactions t0
+						WHERE t0.user_id = $1 AND t0.account_id = a.id
+						  AND t0.type = 'receita' AND LOWER(TRIM(t0.description)) = 'saldo inicial'
+					) THEN 0
+					ELSE a.initial_balance
+				END
 				+ COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.user_id = $1 AND t.account_id = a.id AND (t.type = 'receita' OR (t.type = 'transferencia' AND t.transfer_direction = 'in'))), 0)
 				- COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.user_id = $1 AND t.account_id = a.id AND (t.type IN ('despesa', 'investimento') OR (t.type = 'transferencia' AND t.transfer_direction = 'out'))), 0)
 			)::double precision AS balance

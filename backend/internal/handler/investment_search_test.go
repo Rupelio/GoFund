@@ -35,7 +35,7 @@ func TestClassifyMarketSearchSuggestion(t *testing.T) {
 			name:     "stock",
 			item:     market.SymbolSearchResult{Symbol: "PETR4.SA", QuoteType: "equity", Exchange: "SAO"},
 			wantType: "acao",
-			wantCat:  "Acoes",
+			wantCat:  "Ações",
 		},
 	}
 

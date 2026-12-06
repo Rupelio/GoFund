@@ -17,7 +17,7 @@
       <div v-if="showBanner('welcome')" class="info-banner dismissible-banner">
         <button class="banner-close" type="button" title="Fechar" @click="closeBanner('welcome')">×</button>
         <p><strong>👋 Bem-vindo ao GoFund!</strong></p>
-        <p>Use os atalhos de teclado para navegar: <kbd>1-9</kbd> para páginas, <kbd>N</kbd> para nova movimentação, <kbd>←→</kbd> para mudar de mês.</p>
+        <p>Use os atalhos de teclado para navegar: <kbd>1-0</kbd> para páginas, <kbd>N</kbd> para nova movimentação, <kbd>←→</kbd> para mudar de mês, <kbd>G</kbd> para o Assistente IA.</p>
         <label class="banner-dont-show">
           <input type="checkbox" v-model="dontShowAgain.welcome" />
           Não mostrar novamente

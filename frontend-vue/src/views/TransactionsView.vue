@@ -7,7 +7,7 @@
         <form class="form-stack" @submit.prevent="handleSubmit">
           <label>Descrição<input ref="descriptionInput" v-model="form.description" type="text" placeholder="Ex: Salário, Aluguel..." maxlength="80" required /></label>
           <div class="row-2">
-            <label>Valor (R$)<input v-model.number="form.amount" type="number" min="0.01" step="0.01" placeholder="0,00" required /></label>
+            <label>{{ recurrenceMode === 'installments' ? 'Valor da parcela (R$)' : 'Valor (R$)' }}<input v-model.number="form.amount" type="number" min="0.01" step="0.01" placeholder="0,00" required /></label>
             <label>Data<input v-model="form.date" type="date" required /></label>
           </div>
           <div class="row-2">
@@ -34,6 +34,7 @@
                 <option value="pix">PIX</option>
                 <option value="debito">Débito</option>
                 <option value="credito">Crédito</option>
+                <option value="boleto">Boleto</option>
                 <option value="dinheiro">Dinheiro</option>
                 <option value="transferencia">Transferência</option>
                 <option value="outros">Outros</option>
@@ -83,6 +84,9 @@
             <label v-if="recurrenceMode === 'installments'">Parcelas<input v-model.number="form.installments" type="number" min="2" max="48" placeholder="12" /></label>
             <label v-if="recurrenceMode === 'monthly'">Fim<input v-model="form.recurrenceEnd" type="date" /></label>
           </div>
+          <p v-if="recurrenceMode === 'installments' && form.amount > 0 && form.installments > 1" style="margin:0;font-size:0.82rem;color:var(--text-secondary)">
+            Total da compra: <strong>{{ form.installments }}x de {{ formatCurrency(form.amount) }}</strong> = <strong class="negative">{{ formatCurrency(form.amount * form.installments) }}</strong>
+          </p>
           <div class="row-actions">
             <button class="btn primary" type="submit">{{ editingId ? 'Atualizar' : 'Salvar' }}</button>
             <button v-if="editingId" class="btn ghost" type="button" @click="cancelEdit">Cancelar</button>
@@ -321,9 +325,9 @@ const filterSummaryHtml = computed(() => {
   const totalExpense = items.filter(t => t.type === 'despesa').reduce((s, t) => s + t.amount, 0)
   const totalInvest = items.filter(t => t.type === 'investimento').reduce((s, t) => s + t.amount, 0)
   const parts = [`<strong>${items.length}</strong> movimentações`]
-  if (totalIncome > 0) parts.push(`<span class="positive">+${formatCurrency(totalIncome)}</span>`)
-  if (totalExpense > 0) parts.push(`<span class="negative">-${formatCurrency(totalExpense)}</span>`)
-  if (totalInvest > 0) parts.push(`<span class="warning">${formatCurrency(totalInvest)}</span>`)
+  if (totalIncome > 0) parts.push(`<span class="positive" style="white-space:nowrap">+${formatCurrency(totalIncome)}</span>`)
+  if (totalExpense > 0) parts.push(`<span class="negative" style="white-space:nowrap">-${formatCurrency(totalExpense)}</span>`)
+  if (totalInvest > 0) parts.push(`<span class="warning" style="white-space:nowrap">${formatCurrency(totalInvest)}</span>`)
   return parts.join(' &middot; ')
 })
 
@@ -365,9 +369,17 @@ function handleSubmit() {
   data.saveTransaction(payload).then(ok => { if (ok) resetForm() })
 }
 
+function getDefaultCategory() {
+  const opts = categoryOptions.value
+  if (!opts.length) return ''
+  const preferred = opts.find(c => c.toLowerCase() === 'alimentação')
+  if (preferred) return preferred
+  return opts.find(c => defaultCategoryTypes[c.toLowerCase()] === 'despesa') || opts[0]
+}
+
 function resetForm() {
   form.value = {
-    description: '', amount: null, date: getTodayDate(), category: '', type: 'despesa', method: 'pix', accountId: '',
+    description: '', amount: null, date: getTodayDate(), category: getDefaultCategory(), type: 'despesa', method: 'pix', accountId: '',
     installments: null, recurrenceEnd: '', transferDirection: '', transferCounterparty: '', transferFromAccountId: '', transferToAccountId: '',
   }
   recurrenceMode.value = 'none'
@@ -404,7 +416,13 @@ async function createQuickCategory() {
 }
 
 onMounted(() => {
-  if (!form.value.category && categoryOptions.value.length) form.value.category = categoryOptions.value[0]
+  if (!form.value.category && categoryOptions.value.length) form.value.category = getDefaultCategory()
+})
+
+watch(categoryOptions, (opts) => {
+  if (!form.value.category && opts.length) {
+    form.value.category = getDefaultCategory()
+  }
 })
 
 // Auto-fill type/recurrence when category changes (exact legacy behavior)

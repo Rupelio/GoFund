@@ -90,7 +90,7 @@
             <span>
               {{ formatCurrency(amount) }}
               <span class="report-change" :class="catChange(cat).cls">{{ arrow(catChange(cat).cls) }} {{ Math.abs(catChange(cat).pct).toFixed(0) }}%</span>
-              <small style="color:var(--text-muted)">vs {{ formatCurrency(prevCats[cat] || 0) }}</small>
+              <small style="color:var(--text-muted);margin-left:0.35rem">vs {{ formatCurrency(prevCats[cat] || 0) }}</small>
             </span>
           </div>
         </div>
@@ -158,7 +158,7 @@ import {
   formatCurrency, round2, getMonthShift, getMonthSequence,
   getMonthlyTransactions, sumByType, formatMonthLabel, getChartTheme,
   withAlpha, getYAxisConfig, formatAxisValue, getClosingCash, getInvestmentStats,
-  isCashAffectingTransaction, isTransferLikeTransaction, normalizeTransferDirection, normalizeString,
+  isCashAffectingTransaction, isInitialBalanceTransaction, isTransferLikeTransaction, normalizeTransferDirection, normalizeString,
 } from '../helpers.js'
 
 const data = useDataStore()
@@ -217,8 +217,12 @@ const prevTxAll = computed(() => getMonthlyTransactions(data.transactions, getMo
 const curTx = computed(() => curTxAll.value.filter(isCashForKpi))
 const prevTx = computed(() => prevTxAll.value.filter(isCashForKpi))
 
+function sumIncome(list) {
+  return sumByType(list.filter(t => !isInitialBalanceTransaction(t)), 'receita')
+}
+
 const cur = computed(() => {
-  const income = sumByType(curTx.value, 'receita')
+  const income = sumIncome(curTx.value)
   const expense = sumByType(curTx.value, 'despesa')
   const investment = sumByType(curTx.value, 'investimento')
   const totalOut = round2(expense + investment)
@@ -227,7 +231,7 @@ const cur = computed(() => {
 })
 
 const prev = computed(() => {
-  const income = sumByType(prevTx.value, 'receita')
+  const income = sumIncome(prevTx.value)
   const expense = sumByType(prevTx.value, 'despesa')
   const investment = sumByType(prevTx.value, 'investimento')
   const totalOut = round2(expense + investment)
@@ -311,8 +315,11 @@ function renderPatrimonioChart() {
   const theme = getChartTheme()
   const months = getMonthSequence(app.currentMonth, -11, 0)
   const labels = months.map(formatMonthLabel)
-  const invStats = getInvestmentStats(data.transactions)
-  const chartData = months.map(m => round2(getClosingCash(data.transactions, m, kpiCashOptions()) + invStats.totalInvested))
+  const chartData = months.map(m => {
+    const txUpToMonth = data.transactions.filter(t => t.date && t.date.slice(0, 7) <= m)
+    const invUpToMonth = getInvestmentStats(txUpToMonth).totalInvested
+    return round2(getClosingCash(data.transactions, m, kpiCashOptions()) + invUpToMonth)
+  })
   patrimonioChart = new Chart(patrimonioCanvas.value, {
     type: 'line',
     data: {
@@ -340,7 +347,7 @@ function renderPatrimonioChart() {
 function buildSums(month) {
   const all = getMonthlyTransactions(data.transactions, month)
   const cash = all.filter(isCashForKpi)
-  const income = sumByType(cash, 'receita')
+  const income = sumIncome(cash)
   const expense = sumByType(cash, 'despesa')
   const investment = sumByType(cash, 'investimento')
   const totalOut = round2(expense + investment)

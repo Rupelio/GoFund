@@ -105,6 +105,7 @@ router.beforeEach((to) => {
   }
 
   const auth = useAuthStore()
+  auth.error = ''
   if (to.meta.requiresAuth && !auth.isAuthenticated) {
     return { name: 'login' }
   }

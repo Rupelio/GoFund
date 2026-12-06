@@ -63,17 +63,17 @@
 
         <section class="investment-section csv-sync-rates">
           <header class="section-head">
-            <h3>Taxas mensais padrao para importacao CSV</h3>
-            <p>Essas taxas sao fallback para criacao automatica de ativos de renda fixa quando nenhuma regra especifica estiver configurada.</p>
+            <h3>Taxas mensais padrão para importação CSV</h3>
+            <p>Essas taxas são usadas como padrão na criação automática de ativos de renda fixa quando nenhuma regra específica estiver configurada.</p>
           </header>
           <div class="row-3">
             <label>
-              Renda fixa padrao (% a.m.)
+              Renda fixa padrão (% a.m.)
               <input v-model="csvSyncRatesForm.fixedIncomeMonthlyRate" type="number" min="0" max="100" step="0.01" placeholder="Opcional" />
               <small class="field-help">Equivalente: {{ formatAnnualEquivalent(csvSyncRatesForm.fixedIncomeMonthlyRate) }}</small>
             </label>
             <label>
-              Caixinha padrao (% a.m.)
+              Caixinha padrão (% a.m.)
               <input v-model="csvSyncRatesForm.nubankBoxMonthlyRate" type="number" min="0" max="100" step="0.01" placeholder="Opcional" />
               <small class="field-help">Equivalente: {{ formatAnnualEquivalent(csvSyncRatesForm.nubankBoxMonthlyRate) }}</small>
             </label>
@@ -94,16 +94,16 @@
         <section class="investment-section csv-sync-rules">
           <header class="section-head">
             <h3>Regras de mapeamento CSV (mundo real)</h3>
-            <p>Crie regras por descricao, conta e/ou origem para mapear qualquer lancamento de investimento para o ativo correto.</p>
+            <p>Crie regras por descrição, conta e/ou origem para mapear qualquer lançamento de investimento para o ativo correto.</p>
           </header>
           <form class="form-stack" @submit.prevent="handleSaveCsvInvestmentRule">
             <div class="row-3">
               <label>
-                Descricao contem
+                Descrição contém
                 <input
                   v-model="csvRuleForm.descriptionPattern"
                   type="text"
-                  placeholder="Ex: aplicacao rdb"
+                  placeholder="Ex: aplicação rdb"
                   maxlength="80"
                 />
               </label>
@@ -128,7 +128,7 @@
                 <input
                   v-model="csvRuleForm.assetName"
                   type="text"
-                  placeholder="Ex: Reserva de emergencia Banco X"
+                  placeholder="Ex: Reserva de emergência Banco X"
                   maxlength="80"
                 />
               </label>
@@ -159,7 +159,7 @@
                 @click="handleCancelCsvRuleEdit"
               >
                 <i class="fa-solid fa-xmark"></i>
-                Cancelar edicao
+                Cancelar edição
               </button>
             </div>
           </form>
@@ -174,7 +174,7 @@
                 <p class="csv-rule-meta">
                   Conta: <strong>{{ csvRuleAccountLabel(rule) }}</strong> |
                   Origem: <strong>{{ csvRuleSourceLabel(rule) }}</strong> |
-                  Taxa: <strong>{{ rule.monthlyRate === null || rule.monthlyRate === undefined ? 'padrao' : `${Number(rule.monthlyRate).toFixed(2)}% a.m.` }}</strong>
+                  Taxa: <strong>{{ rule.monthlyRate === null || rule.monthlyRate === undefined ? 'padrão' : `${Number(rule.monthlyRate).toFixed(2)}% a.m.` }}</strong>
                   <template v-if="rule.monthlyRate !== null && rule.monthlyRate !== undefined">
                     ({{ formatAnnualEquivalent(rule.monthlyRate) }})
                   </template>
@@ -192,7 +192,7 @@
               </div>
             </article>
           </div>
-          <p v-else class="empty-state">Nenhuma regra configurada. Sem regra, o sistema usa apenas heuristica automatica.</p>
+          <p v-else class="empty-state">Nenhuma regra configurada. Sem regra, o sistema usa apenas heurística automática.</p>
         </section>
 
         <p v-if="nonBRLAssetsCount > 0" class="empty-state" style="margin-bottom: 1rem;">
@@ -202,7 +202,7 @@
         <section class="investment-section">
           <header class="section-head">
             <h3>Lançamento rápido</h3>
-            <p>Evita trocar de tela para registrar aporte ou resgate.</p>
+            <p>Registra o fluxo de aporte ou resgate no mês sem sair desta tela. Para alterar quantidade ou preço médio de um ativo, edite a posição na carteira abaixo.</p>
           </header>
           <form class="form-stack" @submit.prevent="handleSubmitQuickTransaction">
             <div class="row-3">

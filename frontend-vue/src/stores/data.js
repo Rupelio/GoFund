@@ -18,7 +18,7 @@ import {
   inferCategoryFromDescription, inferTransferDirection, inferTransferCounterparty, normalizeTransferDirection, CARD_BILL_REGEX, SUBSCRIPTION_REGEX,
   classifyInvestmentReceiptKind,
   txnFingerprint, txnMonthlyFingerprint, txnInstallmentFingerprint, normalizeDescriptionForFingerprint, toPayload, isValidDate,
-  getProjectionBasis, getAccountBalance, isCashAffectingTransaction, isTransferLikeTransaction, getTransferEndpointIds, extractInvestmentAssetHint,
+  getProjectionBasis, getAccountBalance, isCashAffectingTransaction, isInitialBalanceTransaction, isTransferLikeTransaction, getTransferEndpointIds, extractInvestmentAssetHint,
 } from '../helpers.js'
 
 function normalizeInvestmentAsset(item = {}) {
@@ -75,12 +75,35 @@ export const useDataStore = defineStore('data', () => {
   const filterMethod = ref('todos')
   const filterRecurrence = ref('todos')
 
+  // ── Snapshot / Mutation concurrency guards ─────────────
+  let mutationVersion = 0
+  let snapshotSeq = 0
+  let activeSnapshotController = null
+
+  function markLocalMutation() {
+    mutationVersion += 1
+    if (activeSnapshotController) {
+      activeSnapshotController.abort()
+      activeSnapshotController = null
+    }
+  }
+
   // ── Bootstrap ──────────────────────────────────────────
   async function bootstrap() {
-    if (!auth.token) return false
+    if (!auth.token) return { ok: false, unauthorized: true, aborted: false, error: 'Sessão ausente.' }
     loading.value = true
+    const reqSeq = ++snapshotSeq
+    const startMutationVersion = mutationVersion
+    if (activeSnapshotController) {
+      activeSnapshotController.abort()
+    }
+    const controller = new AbortController()
+    activeSnapshotController = controller
     try {
-      const data = await fetchBootstrap(auth.token)
+      const data = await fetchBootstrap(auth.token, { signal: controller.signal })
+      if (reqSeq !== snapshotSeq || mutationVersion !== startMutationVersion) {
+        return { ok: true, stale: true }
+      }
       if (data.user) {
         auth.user = data.user
         localStorage.setItem('gf_user', JSON.stringify(data.user))
@@ -92,11 +115,16 @@ export const useDataStore = defineStore('data', () => {
       categories.value = data.categories || []
       investmentAssets.value = (data.investmentAssets || []).map(normalizeInvestmentAsset).filter(item => item.id && item.name)
       projection.value = normalizeProjection(data.projection || {})
-      return true
+      return { ok: true, unauthorized: false, aborted: false }
     } catch (e) {
-      console.error('Bootstrap failed:', e)
-      return false
+      const aborted = e?.name === 'AbortError' || controller.signal.aborted
+      const unauthorized = e?.status === 401 || e?.status === 403
+      if (!aborted) console.error('Bootstrap failed:', e)
+      return { ok: false, unauthorized, aborted, error: e?.message || 'Erro ao carregar dados.' }
     } finally {
+      if (activeSnapshotController === controller) {
+        activeSnapshotController = null
+      }
       loading.value = false
     }
   }
@@ -137,7 +165,7 @@ export const useDataStore = defineStore('data', () => {
   const dashboardData = computed(() => {
     const monthly = monthlyTransactions(app.currentMonth)
     const cashBasis = monthly.filter(isKpiCashTransaction)
-    const income = cashBasis.filter(t => t.type === 'receita').reduce((s, t) => s + t.amount, 0)
+    const income = cashBasis.filter(t => t.type === 'receita' && !isInitialBalanceTransaction(t)).reduce((s, t) => s + t.amount, 0)
     const expense = cashBasis.filter(t => t.type === 'despesa').reduce((s, t) => s + t.amount, 0)
     const investment = cashBasis.filter(t => t.type === 'investimento').reduce((s, t) => s + t.amount, 0)
     const totalOut = round2(expense + investment)
@@ -161,12 +189,14 @@ export const useDataStore = defineStore('data', () => {
   // ── Transaction CRUD ───────────────────────────────────
   async function saveTransaction(payload) {
     const id = editingTransactionId.value
+    markLocalMutation()
     try {
       let persisted = null
       if (id) {
         const updated = normalizeTransaction(
           await transactionsApi.update(auth.token, id, payload)
         )
+        markLocalMutation()
         const idx = transactions.value.findIndex(t => t.id === id)
         if (idx >= 0) transactions.value[idx] = updated
         persisted = updated
@@ -175,6 +205,7 @@ export const useDataStore = defineStore('data', () => {
         const created = normalizeTransaction(
           await transactionsApi.create(auth.token, payload)
         )
+        markLocalMutation()
         transactions.value.push(created)
         persisted = created
         app.showMessage('Movimentação criada.', 'success')
@@ -191,8 +222,10 @@ export const useDataStore = defineStore('data', () => {
   }
 
   async function deleteTransaction(id) {
+    markLocalMutation()
     try {
       await transactionsApi.remove(auth.token, id)
+      markLocalMutation()
       transactions.value = transactions.value.filter(t => t.id !== id)
       app.showMessage('Movimentação removida.', 'success')
       return true
@@ -203,8 +236,10 @@ export const useDataStore = defineStore('data', () => {
   }
 
   async function deleteAllTransactions() {
+    markLocalMutation()
     try {
       await transactionsApi.removeAll(auth.token)
+      markLocalMutation()
       const count = transactions.value.length
       transactions.value = []
       app.showMessage(`${count} movimentações excluídas.`, 'success')
@@ -298,14 +333,17 @@ export const useDataStore = defineStore('data', () => {
   // ── Account CRUD ───────────────────────────────────────
   async function saveAccount(payload) {
     const id = editingAccountId.value
+    markLocalMutation()
     try {
       if (id) {
         const updated = await accountsApi.update(auth.token, id, payload)
+        markLocalMutation()
         const idx = accounts.value.findIndex(a => a.id === id)
         if (idx >= 0) accounts.value[idx] = updated
         app.showMessage('Conta atualizada.', 'success')
       } else {
         const created = await accountsApi.create(auth.token, payload)
+        markLocalMutation()
         accounts.value.push(created)
         app.showMessage('Conta criada.', 'success')
       }
@@ -320,8 +358,10 @@ export const useDataStore = defineStore('data', () => {
   }
 
   async function deleteAccount(id) {
+    markLocalMutation()
     try {
       await accountsApi.remove(auth.token, id)
+      markLocalMutation()
       accounts.value = accounts.value.filter(a => a.id !== id)
       if (editingAccountId.value === id) editingAccountId.value = null
       app.showMessage('Conta removida.', 'success')
@@ -507,7 +547,8 @@ export const useDataStore = defineStore('data', () => {
     const currency = normalizeString(String(item.currency || '')).toUpperCase() || 'BRL'
     const quoteType = normalizeString(String(item.quoteType || '')).toLowerCase()
     const suggestedAssetType = normalizeString(String(item.suggestedAssetType || 'outro')).toLowerCase() || 'outro'
-    const suggestedCategory = normalizeString(String(item.suggestedCategory || 'Investimentos')) || 'Investimentos'
+    const rawSuggestedCategory = normalizeString(String(item.suggestedCategory || 'Investimentos')) || 'Investimentos'
+    const suggestedCategory = rawSuggestedCategory.toLowerCase() === 'acoes' ? 'Ações' : rawSuggestedCategory
     const suggestedPricingSource = normalizeString(String(item.suggestedPricingSource || 'market')).toLowerCase() || 'market'
     const marketPriceRaw = Number(item.marketPrice)
     const marketPrice = Number.isFinite(marketPriceRaw) && marketPriceRaw > 0 ? marketPriceRaw : null
@@ -2094,8 +2135,18 @@ export const useDataStore = defineStore('data', () => {
   }
 
   async function refreshSnapshot() {
+    if (!auth.token) return
+    const reqSeq = ++snapshotSeq
+    const startMutationVersion = mutationVersion
+    if (activeSnapshotController) {
+      activeSnapshotController.abort()
+    }
+    const controller = new AbortController()
+    activeSnapshotController = controller
     try {
-      const data = await fetchBootstrap(auth.token)
+      const data = await fetchBootstrap(auth.token, { signal: controller.signal })
+      // Never overwrite state if a newer snapshot started OR any local mutation occurred while in-flight
+      if (reqSeq !== snapshotSeq || mutationVersion !== startMutationVersion) return
       if (Array.isArray(data.transactions)) {
         const normalized = data.transactions.map(normalizeTransaction)
         importSnapshotTransactions.value = normalized
@@ -2104,7 +2155,11 @@ export const useDataStore = defineStore('data', () => {
       if (Array.isArray(data.investmentAssets)) {
         investmentAssets.value = data.investmentAssets.map(normalizeInvestmentAsset).filter(item => item.id && item.name)
       }
-    } catch (_) { /* keep current */ }
+    } catch (_) { /* keep current */ } finally {
+      if (activeSnapshotController === controller) {
+        activeSnapshotController = null
+      }
+    }
   }
 
   function buildNoValidCsvImportMessage(parsedByFile) {

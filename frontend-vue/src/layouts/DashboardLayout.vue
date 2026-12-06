@@ -25,6 +25,8 @@ const csvPreview = ref(null)
 const csvImporting = ref(false)
 const csvAccountId = ref('')
 const showGlobalLoader = ref(true)
+const bootstrapError = ref('')
+let isPageUnloading = false
 const showDropZone = ref(false)
 const showExportMenu = ref(false)
 let dragCounter = 0
@@ -101,21 +103,34 @@ function parseOptionalCsvBalance(value) {
   return Math.round((parsed + Number.EPSILON) * 100) / 100
 }
 
-async function handleDeleteAll() {
-  const ok = await showConfirm({ title: 'Apagar todas as movimentações?', message: `Você tem ${data.transactions.length} movimentação(ões). Essa ação é irreversível.`, tone: 'danger' })
-  if (!ok) return
-  const ok2 = await showConfirm({ title: 'Última confirmação', message: 'Deseja realmente excluir TODAS as movimentações? Esta ação não pode ser desfeita.', tone: 'danger' })
-  if (ok2) data.deleteAllTransactions()
+async function loadInitialData() {
+  showGlobalLoader.value = true
+  bootstrapError.value = ''
+  const res = await data.bootstrap()
+  if (isPageUnloading || res?.aborted) {
+    return
+  }
+  showGlobalLoader.value = false
+  if (res?.ok) return
+  if (res?.unauthorized) {
+    auth.clearAuth()
+    router.push({ name: 'login' })
+    return
+  }
+  bootstrapError.value = res?.error || 'Não foi possível carregar seus dados. Verifique sua conexão e tente novamente.'
+}
+
+function handleBeforeUnload() {
+  isPageUnloading = true
 }
 
 onMounted(async () => {
-  showGlobalLoader.value = true
-  const ok = await data.bootstrap()
-  showGlobalLoader.value = false
-  if (!ok) {
-    auth.clearAuth()
-    router.push({ name: 'login' })
-  }
+  window.addEventListener('beforeunload', handleBeforeUnload)
+  await loadInitialData()
+})
+
+onUnmounted(() => {
+  window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 
 // ── Drag & Drop CSV ─────────────────────────────────
@@ -459,6 +474,13 @@ async function undoLastImportBatch() {
     <p>Carregando dados…</p>
   </div>
 
+  <!-- Transient Bootstrap Error (keeps session intact) -->
+  <div v-else-if="bootstrapError" class="global-loader" role="alert">
+    <p style="max-width:420px;text-align:center;color:var(--text)">{{ bootstrapError }}</p>
+    <p style="font-size:0.85rem;color:var(--text-secondary)">Sua sessão continua ativa.</p>
+    <button class="btn primary tiny" type="button" @click="loadInitialData">Tentar novamente</button>
+  </div>
+
   <template v-else>
     <div class="app-bg"></div>
     <main class="dashboard-shell" @dragenter="handleDragEnter" @dragover="handleDragOver" @dragleave="handleDragLeave" @drop="handleDrop">
@@ -481,7 +503,6 @@ async function undoLastImportBatch() {
               <i class="fa-solid fa-rotate-left"></i> Desfazer Ultimo Lote
             </button>
             <input ref="csvInput" type="file" accept=".csv" multiple hidden @change="handleCsvFile" />
-            <button class="btn ghost tiny danger-text" type="button" title="Apagar todas as movimentações" @click="handleDeleteAll">🗑️ Apagar Tudo</button>
             <button class="btn primary tiny" type="button" @click="router.push({ name: 'transactions' })">+ Nova (N)</button>
           </template>
         </AppTopbar>

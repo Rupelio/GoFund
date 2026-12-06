@@ -50,7 +50,8 @@
               Origem CSV: {{ accountCsvSource(acc.id)?.label }}
             </p>
           </div>
-          <div>
+          <div style="text-align:right">
+            <span v-if="acc.type === 'credito'" style="display:block;font-size:0.72rem;color:var(--text-secondary);margin-bottom:0.15rem">Fatura / Saldo</span>
             <span class="account-balance" :class="getBalance(acc.id) >= 0 ? 'positive' : 'negative'">
               {{ formatCurrency(getBalance(acc.id)) }}
             </span>

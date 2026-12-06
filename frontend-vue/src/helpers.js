@@ -20,7 +20,8 @@ export const defaultCategoryTypes = {
   vestuário: 'despesa', pet: 'despesa', internet: 'despesa',
   seguros: 'despesa', fatura: 'despesa', outros: 'despesa',
   salário: 'receita', transferência: 'todas',
-  investimento: 'investimento',
+  investimento: 'investimento', investimentos: 'investimento',
+  ações: 'investimento', acoes: 'investimento', fiis: 'investimento', 'renda fixa': 'investimento', cripto: 'investimento',
 }
 
 export const CARD_BILL_REGEX = /\b(?:pag(?:amento|to)?\s*(?:de\s*)?fatura|fatura\s*(?:do|de)?\s*cart(?:a|ã)o|pgto\s*cart(?:a|ã)o|pag(?:amento)?\s*cart(?:a|ã)o|cart(?:a|ã)o\s*de\s*cr[eé]dito)\b/i
@@ -141,6 +142,11 @@ export function isInternalTransferBetweenOwnAccounts(t) {
   if (!isTransferLikeTransaction(t)) return false
   const { from, to } = getTransferEndpointIds(t)
   return Boolean(from && to && from !== to)
+}
+
+export function isInitialBalanceTransaction(t) {
+  if (!t || typeof t !== 'object') return false
+  return normalizeAscii(t.description) === 'saldo inicial' && normalizeAscii(t.type) === 'receita'
 }
 
 export function isCashAffectingTransaction(t, options = {}) {
@@ -649,8 +655,9 @@ export function getAccountBalance(accountId, accounts, transactions) {
     const to = normalizeString(t.transferToAccountId || t.transfer_to_account_id)
     return from === accountId || to === accountId
   })
+  const isCreditAccount = normalizeAscii(account.type) === 'credito'
   linked.forEach(t => {
-    if (normalizeAscii(t.method) === 'credito') return
+    if (!isCreditAccount && normalizeAscii(t.method) === 'credito') return
 
     if (isTransferLikeTransaction(t)) {
       const direction = normalizeTransferDirection(t.transferDirection || t.transfer_direction)
@@ -669,9 +676,10 @@ export function getAccountBalance(accountId, accounts, transactions) {
 
     balanceCents += toCents(normalizeAscii(t.type) === 'receita' ? t.amount : -Number(t.amount || 0))
   })
+  const hasInitialBalanceTxn = linked.some(isInitialBalanceTransaction)
   if (linked.length === 0) {
     balanceCents = toCents(account.initialBalance || 0)
-  } else if (account.initialBalance) {
+  } else if (account.initialBalance && !hasInitialBalanceTxn) {
     balanceCents += toCents(account.initialBalance)
   }
   return fromCents(balanceCents)

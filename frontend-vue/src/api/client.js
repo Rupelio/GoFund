@@ -8,7 +8,7 @@ class ApiError extends Error {
   }
 }
 
-async function request(method, path, { body, token, params, headers: customHeaders } = {}) {
+async function request(method, path, { body, token, params, headers: customHeaders, signal } = {}) {
   let url = API_BASE ? `${API_BASE}${path}` : path
   if (params) {
     const qs = new URLSearchParams()
@@ -26,6 +26,7 @@ async function request(method, path, { body, token, params, headers: customHeade
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined,
+    signal,
   })
 
   if (res.status === 204) return null

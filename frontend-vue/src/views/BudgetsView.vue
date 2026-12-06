@@ -3,29 +3,42 @@
     <!-- KPI Summary Strip -->
     <section class="budget-kpi-grid">
       <article class="panel budget-kpi-card">
-        <span class="kpi-label">Total Orçado ({{ monthLabel }})</span>
-        <strong class="kpi-value">{{ formatCurrency(summary.totalLimit) }}</strong>
+        <span class="kpi-label">{{ summary.primaryLimitLabel }}</span>
+        <strong class="kpi-value">{{ formatCurrency(summary.primaryLimit) }}</strong>
         <span class="kpi-sub">
-          {{ summary.monthlyCount }} mensal(is)<template v-if="summary.weeklyCount"> • {{ summary.weeklyCount }} semanal(is)</template>
+          <template v-if="summary.hasBothPeriods">
+            {{ summary.monthlyCount }} mensal(is) • + {{ formatCurrency(summary.weeklyLimit) }}/sem ({{ summary.weeklyCount }} semanal)
+          </template>
+          <template v-else-if="summary.isWeeklyView">
+            {{ summary.weeklyCount }} semanal(is) • ~{{ formatCurrency(summary.weeklyMonthlyEquivalent) }}/mês
+          </template>
+          <template v-else>
+            {{ summary.monthlyCount }} mensal(is)
+          </template>
         </span>
       </article>
 
       <article class="panel budget-kpi-card">
-        <span class="kpi-label">Total Gasto nos Orçamentos</span>
+        <span class="kpi-label">{{ summary.primarySpentLabel }}</span>
         <strong class="kpi-value" :class="statusTextClass(summary.overallStatus)">
-          {{ formatCurrency(summary.totalSpent) }}
+          {{ formatCurrency(summary.primarySpent) }}
         </strong>
-        <span class="kpi-sub">{{ summary.overallPct.toFixed(1) }}% do limite utilizado</span>
+        <span class="kpi-sub">
+          {{ summary.overallPct.toFixed(1) }}% do limite {{ summary.isWeeklyView ? 'semanal' : 'mensal' }}
+          <template v-if="summary.hasBothPeriods">
+            • Semanal: {{ formatCurrency(summary.weeklySpent) }} / {{ formatCurrency(summary.weeklyLimit) }}
+          </template>
+        </span>
       </article>
 
       <article class="panel budget-kpi-card">
-        <span class="kpi-label">{{ summary.remaining >= 0 ? 'Saldo Livre nos Orçamentos' : 'Excedido nos Orçamentos' }}</span>
-        <strong class="kpi-value" :class="summary.remaining >= 0 ? 'tone-green' : 'tone-red'">
-          {{ formatCurrency(Math.abs(summary.remaining)) }}
+        <span class="kpi-label">{{ summary.totalExceeded > 0 ? 'Excedido nos Orçamentos' : 'Saldo Livre nos Orçamentos' }}</span>
+        <strong class="kpi-value" :class="summary.totalExceeded > 0 ? 'tone-red' : 'tone-green'">
+          {{ formatCurrency(summary.totalExceeded > 0 ? summary.totalExceeded : summary.totalFree) }}
         </strong>
         <span class="kpi-sub">
           <template v-if="summary.overCount > 0">
-            {{ summary.overCount }} categoria(s) estourada(s)
+            {{ summary.overCount }} categoria(s) estourada(s)<template v-if="summary.totalFree > 0"> • Livre nas demais: {{ formatCurrency(summary.totalFree) }}</template>
           </template>
           <template v-else-if="summary.warningCount > 0">
             {{ summary.warningCount }} categoria(s) em atenção
@@ -44,7 +57,7 @@
         </strong>
         <span class="kpi-sub">
           <template v-if="summary.monthIncome > 0">
-            Receita do mês: {{ formatCurrency(summary.monthIncome) }}
+            Receita: {{ formatCurrency(summary.monthIncome) }}<template v-if="summary.weeklyCount > 0 && periodFilter !== 'monthly'"> (equiv. mensal)</template>
           </template>
           <template v-else>
             Sem receitas lançadas em {{ monthLabel }}
@@ -55,7 +68,7 @@
 
     <!-- Main Budgets Panel -->
     <section class="panel-grid">
-      <article ref="formPanelRef" class="panel">
+      <article ref="formPanelRef" class="panel panel-large">
         <header class="panel-head budget-panel-head">
           <div>
             <h2>Orçamentos — {{ monthLabel }}</h2>
@@ -213,7 +226,7 @@
 
     <!-- Unbudgeted Categories Alert Section -->
     <section v-if="unbudgetedCategories.length" class="panel-grid" style="margin-top:1.25rem">
-      <article class="panel unbudgeted-panel">
+      <article class="panel panel-large unbudgeted-panel">
         <header class="panel-head">
           <div>
             <h2><i class="fa-solid fa-bell" style="margin-right:0.45rem;color:#f59e0b"></i>Gastos sem Orçamento em {{ monthLabel }}</h2>
@@ -424,24 +437,63 @@ const filteredBudgetRows = computed(() => {
 })
 
 const summary = computed(() => {
-  const rows = budgetRows.value
-  const totalLimit = rows.reduce((s, b) => s + b.limit, 0)
-  const totalSpent = rows.reduce((s, b) => s + b.spent, 0)
-  const remaining = totalLimit - totalSpent
-  const overallPct = totalLimit > 0 ? (totalSpent / totalLimit) * 100 : 0
+  const rows = filteredBudgetRows.value
+  const monthlyRows = rows.filter(b => b.period === 'monthly')
+  const weeklyRows = rows.filter(b => b.period === 'weekly')
+
+  const monthlyLimit = monthlyRows.reduce((s, b) => s + b.limit, 0)
+  const monthlySpent = monthlyRows.reduce((s, b) => s + b.spent, 0)
+  const weeklyLimit = weeklyRows.reduce((s, b) => s + b.limit, 0)
+  const weeklySpent = weeklyRows.reduce((s, b) => s + b.spent, 0)
+
+  const monthInfo = getMonthTimeInfo(app.currentMonth)
+  const weeksInMonth = monthInfo.totalDays / 7
+  const weeklyMonthlyEquivalent = weeklyLimit * weeksInMonth
+
+  const isWeeklyView = periodFilter.value === 'weekly' || (periodFilter.value === 'all' && monthlyRows.length === 0 && weeklyRows.length > 0)
+  const hasBothPeriods = periodFilter.value === 'all' && monthlyRows.length > 0 && weeklyRows.length > 0
+
+  // Keep primary total on a single coherent time base (never naively add weekly + monthly)
+  const primaryLimit = isWeeklyView ? weeklyLimit : monthlyLimit
+  const primarySpent = isWeeklyView ? weeklySpent : monthlySpent
+  const primaryLimitLabel = isWeeklyView
+    ? 'Total Orçado (Semana)'
+    : `Total Orçado Mensal (${monthLabel.value})`
+  const primarySpentLabel = isWeeklyView
+    ? 'Total Gasto (Semana)'
+    : hasBothPeriods
+      ? 'Total Gasto (Mensais)'
+      : 'Total Gasto nos Orçamentos'
+
+  // Per-category exceeded & free totals (never offset one exceeded category with another's unused limit)
+  const totalExceeded = rows.reduce((s, b) => s + Math.max(0, b.spent - b.limit), 0)
+  const totalFree = rows.reduce((s, b) => s + Math.max(0, b.limit - b.spent), 0)
+
+  const overallPct = primaryLimit > 0 ? (primarySpent / primaryLimit) * 100 : 0
   const overallStatus = overallPct > 100 ? 'over' : overallPct >= 90 ? 'red' : overallPct >= 70 ? 'yellow' : 'green'
 
   const monthIncome = data.dashboardData?.income || 0
-  const incomeCommitmentPct = monthIncome > 0 ? (totalLimit / monthIncome) * 100 : 0
+  const monthlyEquivalentTotal = monthlyLimit + weeklyMonthlyEquivalent
+  const incomeCommitmentPct = monthIncome > 0 ? (monthlyEquivalentTotal / monthIncome) * 100 : 0
 
   return {
-    totalLimit,
-    totalSpent,
-    remaining,
+    primaryLimit,
+    primarySpent,
+    primaryLimitLabel,
+    primarySpentLabel,
+    monthlyLimit,
+    monthlySpent,
+    weeklyLimit,
+    weeklySpent,
+    weeklyMonthlyEquivalent,
+    isWeeklyView,
+    hasBothPeriods,
+    totalExceeded,
+    totalFree,
     overallPct,
     overallStatus,
-    monthlyCount: rows.filter(b => b.period === 'monthly').length,
-    weeklyCount: rows.filter(b => b.period === 'weekly').length,
+    monthlyCount: monthlyRows.length,
+    weeklyCount: weeklyRows.length,
     overCount: rows.filter(b => b.pct > 100).length,
     warningCount: rows.filter(b => b.pct >= 70 && b.pct <= 100).length,
     monthIncome,
@@ -619,13 +671,13 @@ async function confirmDeleteBudget(b) {
 
 .sort-select {
   font-size: 0.82rem;
-  padding: 0.38rem 0.65rem;
+  padding: 0.38rem 2.1rem 0.38rem 0.65rem;
   border-radius: 8px;
 }
 
 .budget-form-enhanced {
   display: grid;
-  grid-template-columns: 1.4fr 1fr 1fr auto;
+  grid-template-columns: minmax(180px, 1.5fr) minmax(130px, 1fr) minmax(175px, 1.15fr) auto;
   gap: 0.75rem;
   align-items: end;
 }

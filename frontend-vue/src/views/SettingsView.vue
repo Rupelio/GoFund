@@ -15,18 +15,18 @@
       <article class="panel"><header class="panel-head"><h2>KPIs</h2></header>
         <div class="kpi-tools">
           <div class="info-banner kpi-info">
-            <p><strong><i class="fa-solid fa-chart-line"></i> Impacto das transferencias nos KPIs</strong></p>
-            <p>Desligado: modo CSV real (entrada/saida exatamente como no extrato).</p>
-            <p>Ligado: transferencias internas pareadas deixam de inflar receita/despesa.</p>
+            <p><strong><i class="fa-solid fa-chart-line"></i> Impacto das transferências nos KPIs</strong></p>
+            <p>Desligado: modo CSV real (entrada/saída exatamente como no extrato).</p>
+            <p>Ligado: transferências internas pareadas deixam de inflar receita/despesa.</p>
           </div>
           <label class="banner-dont-show kpi-toggle">
             <input v-model="neutralizeInternalTransfersInKpis" type="checkbox" />
-            <span>Neutralizar transferencias internas entre contas proprias nos KPIs</span>
+            <span>Neutralizar transferências internas entre contas próprias nos KPIs</span>
           </label>
           <div class="row-actions">
             <button class="btn ghost tiny" type="button" :disabled="pairingTransfers" @click="handlePairOldTransfers">
               <i class="fa-solid fa-shuffle"></i>
-              {{ pairingTransfers ? 'Pareando...' : 'Parear transferencias antigas' }}
+              {{ pairingTransfers ? 'Pareando...' : 'Parear transferências antigas' }}
             </button>
           </div>
         </div>
@@ -117,6 +117,27 @@
           <div class="shortcut-row"><kbd>1–0</kbd><span>Navegar páginas</span></div>
         </div>
       </article>
+
+      <!-- Danger Zone (moved out of global topbar to prevent accidental taps on mobile) -->
+      <article class="panel danger-zone-panel">
+        <header class="panel-head"><h2>Zona de Perigo</h2></header>
+        <div class="kpi-tools">
+          <div class="info-banner kpi-info">
+            <p><strong><i class="fa-solid fa-triangle-exclamation" style="color:var(--danger)"></i> Apagar todas as movimentações</strong></p>
+            <p>Remove permanentemente todas as {{ data.transactions.length }} movimentação(ões) cadastradas na sua conta. Esta ação não pode ser desfeita.</p>
+          </div>
+          <div class="row-actions">
+            <button
+              class="btn ghost tiny danger-text"
+              type="button"
+              :disabled="!data.transactions.length"
+              @click="handleDeleteAllTransactions"
+            >
+              <i class="fa-solid fa-trash"></i> Apagar Todas as Movimentações
+            </button>
+          </div>
+        </div>
+      </article>
     </section>
   </div>
 </template>
@@ -178,6 +199,24 @@ async function handlePairOldTransfers() {
   }
 }
 
+async function handleDeleteAllTransactions() {
+  if (!data.transactions.length) return
+  const ok = await confirm({
+    title: 'Apagar todas as movimentações?',
+    message: `Você tem ${data.transactions.length} movimentação(ões). Essa ação é irreversível.`,
+    confirmLabel: 'Continuar',
+    tone: 'danger',
+  })
+  if (!ok) return
+  const ok2 = await confirm({
+    title: 'Última confirmação',
+    message: 'Deseja realmente excluir TODAS as movimentações? Esta ação não pode ser desfeita.',
+    confirmLabel: 'Apagar tudo',
+    tone: 'danger',
+  })
+  if (ok2) await data.deleteAllTransactions()
+}
+
 // Password change
 const pw = ref({ current: '', newPw: '', confirm: '' })
 function handleChangePassword() {
@@ -202,6 +241,15 @@ function handleChangePassword() {
   })
 }
 
+const defaultCategoryIcons = {
+  alimentação: '🍔', transporte: '🚗', moradia: '🏠', saúde: '💊', educação: '📚',
+  lazer: '🎯', compras: '🛍️', 'compras online': '📦', supermercado: '🛒',
+  assinaturas: '🔁', contas: '🧾', impostos: '🏛️', vestuário: '👕', pet: '🐾',
+  internet: '🌐', seguros: '🛡️', fatura: '💳', salário: '💼', transferência: '⇄',
+  investimento: '📈', investimentos: '📈', ações: '📈', acoes: '📈', fiis: '🏢',
+  'renda fixa': '🏦', cripto: '🪙', outros: '📁',
+}
+
 // Category CRUD — exact legacy renderCategories() merge logic (lines 1528-1543)
 const allCategories = computed(() => {
   const catMap = new Map()
@@ -212,7 +260,13 @@ const allCategories = computed(() => {
   usedCats.forEach(name => {
     const key = name.toLowerCase()
     if (!catMap.has(key)) {
-      catMap.set(key, { id: null, name, type: defaultCategoryTypes[key] || 'todas', icon: '', isCustom: false })
+      catMap.set(key, {
+        id: null,
+        name: key === 'acoes' ? 'Ações' : name,
+        type: defaultCategoryTypes[key] || 'todas',
+        icon: defaultCategoryIcons[key] || '🏷️',
+        isCustom: false,
+      })
     }
   })
   return [...catMap.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))

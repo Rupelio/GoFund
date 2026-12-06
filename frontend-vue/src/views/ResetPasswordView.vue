@@ -44,7 +44,7 @@ async function handleSubmit() {
           <img src="/logo-mark.png" alt="GoFund" width="36" height="36" style="width:36px;height:36px;object-fit:contain" />
           <p class="brand" style="margin:0">GOFUND</p>
         </div>
-        <h1>Gestão Financeira Profissional</h1>
+        <h1>Gestão Financeira Inteligente</h1>
         <p class="auth-subtitle">Defina sua nova senha.</p>
       </header>
       <form v-if="!success" class="auth-form" @submit.prevent="handleSubmit">

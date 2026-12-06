@@ -328,7 +328,7 @@ func classifyMarketSearchSuggestion(item market.SymbolSearchResult) (string, str
 		if strings.HasSuffix(symbolBase, "11") && strings.Contains(exchange, "SAO") {
 			return "fii", "Fundos Imobiliarios (FIIs)"
 		}
-		return "acao", "Acoes"
+		return "acao", "Ações"
 	default:
 		return "outro", "Investimentos"
 	}

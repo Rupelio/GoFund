@@ -27,6 +27,28 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem('gf_user')
   }
 
+  function translateAuthError(message, fallback) {
+    const raw = String(message || '').trim()
+    if (!raw) return fallback
+    const lower = raw.toLowerCase()
+    if (lower.includes('invalid credentials') || lower.includes('invalid email or password')) {
+      return 'Email ou senha incorretos.'
+    }
+    if (lower.includes('already exists') || lower.includes('already registered') || lower.includes('already in use')) {
+      return 'Este email já está cadastrado.'
+    }
+    if (lower.includes('invalid or expired') || lower.includes('expired token') || lower.includes('invalid token')) {
+      return 'Link de redefinição inválido ou expirado.'
+    }
+    if (lower.includes('too many') || lower.includes('rate limit')) {
+      return 'Muitas tentativas. Aguarde alguns instantes e tente novamente.'
+    }
+    if (lower.includes('failed to fetch') || lower.includes('network')) {
+      return 'Falha de conexão com o servidor. Verifique sua internet.'
+    }
+    return raw
+  }
+
   async function login(email, password) {
     loading.value = true
     error.value = ''
@@ -35,7 +57,7 @@ export const useAuthStore = defineStore('auth', () => {
       setAuth(data.token, data.user)
       return true
     } catch (e) {
-      error.value = e.message || 'Erro ao fazer login'
+      error.value = translateAuthError(e.message, 'Erro ao fazer login.')
       return false
     } finally {
       loading.value = false
@@ -50,7 +72,7 @@ export const useAuthStore = defineStore('auth', () => {
       setAuth(data.token, data.user)
       return true
     } catch (e) {
-      error.value = e.message || 'Erro ao criar conta'
+      error.value = translateAuthError(e.message, 'Erro ao criar conta.')
       return false
     } finally {
       loading.value = false
@@ -64,7 +86,7 @@ export const useAuthStore = defineStore('auth', () => {
       await authApi.requestReset(email)
       return true
     } catch (e) {
-      error.value = e.message || 'Erro ao enviar email'
+      error.value = translateAuthError(e.message, 'Erro ao enviar email.')
       return false
     } finally {
       loading.value = false
@@ -78,7 +100,7 @@ export const useAuthStore = defineStore('auth', () => {
       await authApi.confirmReset(resetToken, newPassword)
       return true
     } catch (e) {
-      error.value = e.message || 'Erro ao redefinir senha'
+      error.value = translateAuthError(e.message, 'Erro ao redefinir senha.')
       return false
     } finally {
       loading.value = false
@@ -92,8 +114,10 @@ export const useAuthStore = defineStore('auth', () => {
       user.value = data.user
       localStorage.setItem('gf_user', JSON.stringify(data.user))
       return data
-    } catch {
-      clearAuth()
+    } catch (e) {
+      if (e?.status === 401 || e?.status === 403) {
+        clearAuth()
+      }
       return false
     }
   }

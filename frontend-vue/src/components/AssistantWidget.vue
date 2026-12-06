@@ -470,7 +470,13 @@ function onProviderChange() {
 
 async function handleTestAI() {
   if (testingSettings.value) return
+  if (!settingsForm.value.api_key.trim() && !selectedSavedProvider.value.hasKey) {
+    modelsError.value = ''
+    testResult.value = { ok: false, error: 'Informe uma chave de API antes de testar.' }
+    return
+  }
   testingSettings.value = true
+  modelsError.value = ''
   testResult.value = null
   try {
     const res = await assistantApi.testSettings(auth.token, {
@@ -881,7 +887,7 @@ onUnmounted(() => {
                 type="text"
                 :placeholder="selectedProviderInfo.defaultModel"
               />
-              <small v-if="modelsError" style="color:#f59e0b">{{ modelsError }}</small>
+              <small v-if="modelsError && !(testResult && !testResult.ok)" style="color:#f59e0b">{{ modelsError }}</small>
             </label>
           </div>
 
@@ -963,10 +969,10 @@ onUnmounted(() => {
   position: fixed;
   right: 20px;
   bottom: 86px;
-  width: 400px;
+  width: 416px;
   max-width: calc(100vw - 24px);
-  height: 590px;
-  max-height: calc(100vh - 110px);
+  height: min(650px, calc(100vh - 104px));
+  max-height: calc(100vh - 104px);
   display: flex;
   flex-direction: column;
   border-radius: 18px;
@@ -1560,6 +1566,13 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.25rem;
+  position: sticky;
+  bottom: -0.9rem;
+  background: var(--surface, #0f172a);
+  border-top: 1px solid var(--border);
+  margin-top: auto;
 }
 
 /* Transition */
