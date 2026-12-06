@@ -307,7 +307,7 @@ func (r *GuardianRepo) GetMonthSavedStats(ctx context.Context, userID string) (f
 	return round2(total), count, nil
 }
 
-// ── Assistant User AI Settings ───────────────────────────────
+// ── Assistant User AI Settings (Multi-Provider Vault) ────────
 
 func (r *GuardianRepo) GetAssistantSettings(ctx context.Context, userID string) (domain.AssistantUserSettings, error) {
 	var s domain.AssistantUserSettings
@@ -318,7 +318,33 @@ func (r *GuardianRepo) GetAssistantSettings(ctx context.Context, userID string) 
 		WHERE user_id = $1
 	`, userID).Scan(&s.Provider, &s.Model, &s.APIKey, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.AssistantUserSettings{Provider: "gemini"}, nil
+		return domain.AssistantUserSettings{Provider: "groq"}, nil
+	}
+	if err != nil {
+		return domain.AssistantUserSettings{}, err
+	}
+	s.UpdatedAt = domain.FormatTimeUTC(updatedAt)
+
+	// Prefer the key stored for this active provider in assistant_provider_keys
+	if pk, err := r.GetProviderKey(ctx, userID, s.Provider); err == nil && pk.APIKey != "" {
+		s.APIKey = pk.APIKey
+		if s.Model == "" && pk.Model != "" {
+			s.Model = pk.Model
+		}
+	}
+	return s, nil
+}
+
+func (r *GuardianRepo) GetProviderKey(ctx context.Context, userID, provider string) (domain.AssistantUserSettings, error) {
+	var s domain.AssistantUserSettings
+	var updatedAt time.Time
+	err := r.pool.QueryRow(ctx, `
+		SELECT provider, model, api_key, updated_at
+		FROM assistant_provider_keys
+		WHERE user_id = $1 AND provider = $2
+	`, userID, provider).Scan(&s.Provider, &s.Model, &s.APIKey, &updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.AssistantUserSettings{Provider: provider}, nil
 	}
 	if err != nil {
 		return domain.AssistantUserSettings{}, err
@@ -327,22 +353,81 @@ func (r *GuardianRepo) GetAssistantSettings(ctx context.Context, userID string) 
 	return s, nil
 }
 
+func (r *GuardianRepo) ListProviderKeys(ctx context.Context, userID string) ([]domain.AssistantUserSettings, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT provider, model, api_key, updated_at
+		FROM assistant_provider_keys
+		WHERE user_id = $1
+		ORDER BY updated_at DESC
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]domain.AssistantUserSettings, 0, 4)
+	for rows.Next() {
+		var s domain.AssistantUserSettings
+		var updatedAt time.Time
+		if err := rows.Scan(&s.Provider, &s.Model, &s.APIKey, &updatedAt); err != nil {
+			return nil, err
+		}
+		s.UpdatedAt = domain.FormatTimeUTC(updatedAt)
+		items = append(items, s)
+	}
+	return items, rows.Err()
+}
+
 func (r *GuardianRepo) UpsertAssistantSettings(
 	ctx context.Context,
 	userID string,
 	provider, model, apiKey string,
 	clearKey bool,
 ) (domain.AssistantUserSettings, error) {
-	existing, err := r.GetAssistantSettings(ctx, userID)
+	existingForProv, err := r.GetProviderKey(ctx, userID, provider)
 	if err != nil {
 		return domain.AssistantUserSettings{}, err
 	}
 
-	finalKey := existing.APIKey
+	finalKey := existingForProv.APIKey
 	if clearKey {
 		finalKey = ""
 	} else if strings.TrimSpace(apiKey) != "" {
 		finalKey = strings.TrimSpace(apiKey)
+	}
+
+	if clearKey {
+		_, err = r.pool.Exec(ctx, `
+			DELETE FROM assistant_provider_keys
+			WHERE user_id = $1 AND provider = $2
+		`, userID, provider)
+		if err != nil {
+			return domain.AssistantUserSettings{}, err
+		}
+	} else if finalKey != "" {
+		_, err = r.pool.Exec(ctx, `
+			INSERT INTO assistant_provider_keys (user_id, provider, model, api_key, updated_at)
+			VALUES ($1, $2, $3, $4, NOW())
+			ON CONFLICT (user_id, provider) DO UPDATE
+			SET model = EXCLUDED.model,
+			    api_key = EXCLUDED.api_key,
+			    updated_at = NOW()
+		`, userID, provider, model, finalKey)
+		if err != nil {
+			return domain.AssistantUserSettings{}, err
+		}
+	}
+
+	// If the user cleared the active provider key, switch active provider to another saved one if available
+	activeProvider := provider
+	activeModel := model
+	activeKey := finalKey
+	if clearKey {
+		if others, listErr := r.ListProviderKeys(ctx, userID); listErr == nil && len(others) > 0 {
+			activeProvider = others[0].Provider
+			activeModel = others[0].Model
+			activeKey = others[0].APIKey
+		}
 	}
 
 	var s domain.AssistantUserSettings
@@ -356,7 +441,7 @@ func (r *GuardianRepo) UpsertAssistantSettings(
 		    api_key = EXCLUDED.api_key,
 		    updated_at = NOW()
 		RETURNING provider, model, api_key, updated_at
-	`, userID, provider, model, finalKey).Scan(&s.Provider, &s.Model, &s.APIKey, &updatedAt)
+	`, userID, activeProvider, activeModel, activeKey).Scan(&s.Provider, &s.Model, &s.APIKey, &updatedAt)
 	if err != nil {
 		return domain.AssistantUserSettings{}, err
 	}

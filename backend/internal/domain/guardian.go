@@ -4,13 +4,22 @@ import "math"
 
 // ── Financial Assistant DTOs ─────────────────────────────────
 
-type AssistantAIStatusDTO struct {
-	Configured bool   `json:"configured"`
+type AssistantProviderKeySummaryDTO struct {
 	Provider   string `json:"provider"`
 	Model      string `json:"model"`
-	Source     string `json:"source"` // "user", "server", "local"
-	HasUserKey bool   `json:"has_user_key"`
+	HasKey     bool   `json:"has_key"`
 	KeyPreview string `json:"key_preview,omitempty"`
+	IsActive   bool   `json:"is_active"`
+}
+
+type AssistantAIStatusDTO struct {
+	Configured     bool                             `json:"configured"`
+	Provider       string                           `json:"provider"`
+	Model          string                           `json:"model"`
+	Source         string                           `json:"source"` // "user", "server", "local"
+	HasUserKey     bool                             `json:"has_user_key"`
+	KeyPreview     string                           `json:"key_preview,omitempty"`
+	SavedProviders []AssistantProviderKeySummaryDTO `json:"saved_providers,omitempty"`
 }
 
 type AssistantBudgetStatusDTO struct {

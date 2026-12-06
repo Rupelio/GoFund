@@ -328,6 +328,20 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 			api_key TEXT NOT NULL DEFAULT '',
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+		`CREATE TABLE IF NOT EXISTS assistant_provider_keys (
+			user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			provider TEXT NOT NULL CHECK (provider IN ('gemini', 'openai', 'groq', 'openrouter')),
+			model TEXT NOT NULL DEFAULT '',
+			api_key TEXT NOT NULL DEFAULT '',
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (user_id, provider)
+		)`,
+		// Migrate existing single-provider key from assistant_settings into assistant_provider_keys
+		`INSERT INTO assistant_provider_keys (user_id, provider, model, api_key, updated_at)
+		 SELECT user_id, provider, model, api_key, updated_at
+		 FROM assistant_settings
+		 WHERE api_key <> ''
+		 ON CONFLICT (user_id, provider) DO NOTHING`,
 	)
 }
 

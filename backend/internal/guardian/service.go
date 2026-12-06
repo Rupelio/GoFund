@@ -198,8 +198,8 @@ func (s *Service) resolveCredentials(ctx context.Context, userID string) resolve
 	}
 }
 
-func toAIStatusDTO(c resolvedAICredentials) domain.AssistantAIStatusDTO {
-	return domain.AssistantAIStatusDTO{
+func (s *Service) buildAIStatusDTO(ctx context.Context, userID string, c resolvedAICredentials) domain.AssistantAIStatusDTO {
+	dto := domain.AssistantAIStatusDTO{
 		Configured: c.APIKey != "",
 		Provider:   c.Provider,
 		Model:      c.Model,
@@ -207,6 +207,35 @@ func toAIStatusDTO(c resolvedAICredentials) domain.AssistantAIStatusDTO {
 		HasUserKey: c.HasUserKey,
 		KeyPreview: c.KeyPreview,
 	}
+
+	if s.repo != nil && userID != "" {
+		if saved, err := s.repo.ListProviderKeys(ctx, userID); err == nil {
+			byProv := make(map[string]domain.AssistantUserSettings, len(saved))
+			for _, item := range saved {
+				byProv[item.Provider] = item
+			}
+			order := []string{ProviderGroq, ProviderOpenRouter, ProviderGemini, ProviderOpenAI}
+			list := make([]domain.AssistantProviderKeySummaryDTO, 0, len(order))
+			for _, p := range order {
+				item := byProv[p]
+				hasKey := strings.TrimSpace(item.APIKey) != ""
+				model := strings.TrimSpace(item.Model)
+				if model == "" {
+					model = DefaultModelForProvider(p)
+				}
+				list = append(list, domain.AssistantProviderKeySummaryDTO{
+					Provider:   p,
+					Model:      model,
+					HasKey:     hasKey,
+					KeyPreview: maskKey(item.APIKey),
+					IsActive:   c.Provider == p && c.APIKey != "",
+				})
+			}
+			dto.SavedProviders = list
+		}
+	}
+
+	return dto
 }
 
 // ── Overview ─────────────────────────────────────────────────
@@ -232,7 +261,7 @@ func (s *Service) GetOverview(ctx context.Context, userID string, now time.Time)
 	creds := s.resolveCredentials(ctx, userID)
 
 	return domain.AssistantOverviewDTO{
-		AIStatus:         toAIStatusDTO(creds),
+		AIStatus:         s.buildAIStatusDTO(ctx, userID, creds),
 		FinancialSummary: snap.Summary,
 		Budgets:          snap.Budgets,
 		Goals:            snap.Goals,
@@ -291,7 +320,7 @@ func (s *Service) Chat(ctx context.Context, userID string, payload domain.Assist
 	return domain.AssistantChatResponse{
 		UserMessage:      userMsg,
 		AssistantMessage: assistantMsg,
-		AIStatus:         toAIStatusDTO(creds),
+		AIStatus:         s.buildAIStatusDTO(ctx, userID, creds),
 	}, nil
 }
 
@@ -313,7 +342,7 @@ func (s *Service) UpdateSettings(ctx context.Context, userID string, payload dom
 	}
 
 	creds := s.resolveCredentials(ctx, userID)
-	return toAIStatusDTO(creds), nil
+	return s.buildAIStatusDTO(ctx, userID, creds), nil
 }
 
 func (s *Service) TestSettings(ctx context.Context, userID string, payload domain.UpdateAssistantSettingsPayload) domain.TestAISettingsResponse {
@@ -324,9 +353,17 @@ func (s *Service) TestSettings(ctx context.Context, userID string, payload domai
 	}
 
 	apiKey := strings.TrimSpace(payload.APIKey)
+	if apiKey == "" && s.repo != nil && userID != "" {
+		if saved, err := s.repo.GetProviderKey(ctx, userID, prov); err == nil && strings.TrimSpace(saved.APIKey) != "" {
+			apiKey = strings.TrimSpace(saved.APIKey)
+			if payload.Model == "" && strings.TrimSpace(saved.Model) != "" {
+				model = strings.TrimSpace(saved.Model)
+			}
+		}
+	}
 	if apiKey == "" {
 		resolved := s.resolveCredentials(ctx, userID)
-		if resolved.APIKey != "" && (payload.Provider == "" || resolved.Provider == prov) {
+		if resolved.APIKey != "" && resolved.Provider == prov {
 			apiKey = resolved.APIKey
 			if payload.Model == "" {
 				model = resolved.Model
@@ -377,9 +414,14 @@ func (s *Service) TestSettings(ctx context.Context, userID string, payload domai
 func (s *Service) ListProviderModels(ctx context.Context, userID string, payload domain.ListAIModelsPayload) domain.ListAIModelsResponse {
 	prov := NormalizeProvider(payload.Provider)
 	apiKey := strings.TrimSpace(payload.APIKey)
+	if apiKey == "" && s.repo != nil && userID != "" {
+		if saved, err := s.repo.GetProviderKey(ctx, userID, prov); err == nil && strings.TrimSpace(saved.APIKey) != "" {
+			apiKey = strings.TrimSpace(saved.APIKey)
+		}
+	}
 	if apiKey == "" {
 		resolved := s.resolveCredentials(ctx, userID)
-		if resolved.APIKey != "" && (payload.Provider == "" || resolved.Provider == prov) {
+		if resolved.APIKey != "" && resolved.Provider == prov {
 			apiKey = resolved.APIKey
 		}
 	}
@@ -693,7 +735,7 @@ func (s *Service) EvaluateSpend(
 
 	return domain.EvaluateSpendResponse{
 		LogID:         logDTO.ID,
-		AIStatus:      toAIStatusDTO(creds),
+		AIStatus:      s.buildAIStatusDTO(ctx, userID, creds),
 		Verdict:       verdict.Verdict,
 		Headline:      verdict.Headline,
 		Argument:      verdict.Argument,

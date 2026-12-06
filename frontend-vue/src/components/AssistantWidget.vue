@@ -29,11 +29,12 @@ const testingSettings = ref(false)
 
 const aiStatus = ref({
   configured: false,
-  provider: 'gemini',
-  model: 'gemini-2.5-flash',
+  provider: 'groq',
+  model: 'openai/gpt-oss-20b',
   source: 'local',
   has_user_key: false,
   key_preview: '',
+  saved_providers: [],
 })
 const financialSummary = ref({
   total_saved_month: 0,
@@ -102,6 +103,27 @@ const providerOptions = [
 
 const selectedProviderInfo = computed(() => {
   return providerOptions.find(p => p.id === settingsForm.value.provider) || providerOptions[0]
+})
+
+const savedProvidersList = computed(() => {
+  const fromApi = aiStatus.value?.saved_providers || []
+  const byId = Object.fromEntries(fromApi.map(p => [p.provider, p]))
+  return providerOptions.map(opt => {
+    const saved = byId[opt.id]
+    const fallbackActive = !fromApi.length && aiStatus.value.provider === opt.id && aiStatus.value.has_user_key
+    return {
+      ...opt,
+      shortName: opt.id === 'groq' ? 'Groq' : opt.id === 'openrouter' ? 'OpenRouter' : opt.id === 'gemini' ? 'Gemini' : 'OpenAI',
+      hasKey: saved ? !!saved.has_key : fallbackActive,
+      keyPreview: saved ? (saved.key_preview || '') : (fallbackActive ? aiStatus.value.key_preview : ''),
+      savedModel: saved?.model || opt.defaultModel,
+      isActive: saved ? !!saved.is_active : fallbackActive,
+    }
+  })
+})
+
+const selectedSavedProvider = computed(() => {
+  return savedProvidersList.value.find(p => p.id === settingsForm.value.provider) || savedProvidersList.value[0]
 })
 
 // Contextual quick prompts based on the current page the user is viewing
@@ -433,10 +455,17 @@ function verdictLabel(verdict) {
 
 // ── AI Settings Actions ──────────────────────────────────────
 
-function onProviderChange() {
-  settingsForm.value.model = selectedProviderInfo.value.defaultModel
+function selectProviderCard(providerId) {
+  settingsForm.value.provider = providerId
+  const saved = savedProvidersList.value.find(p => p.id === providerId)
+  settingsForm.value.model = saved?.savedModel || selectedProviderInfo.value.defaultModel
+  settingsForm.value.api_key = ''
   testResult.value = null
   loadProviderModels()
+}
+
+function onProviderChange() {
+  selectProviderCard(settingsForm.value.provider)
 }
 
 async function handleTestAI() {
@@ -791,24 +820,43 @@ onUnmounted(() => {
             <button type="button" class="link-btn" @click="activeTab = 'chat'">← Voltar ao chat</button>
           </div>
           <p class="tab-intro">
-            Conecte sua chave do <strong>Groq</strong> ou <strong>OpenRouter</strong> (plano gratuito com <code>openrouter/free</code>), ou Gemini / OpenAI. Os modelos disponíveis na sua conta são carregados automaticamente.
+            Você pode salvar <strong>uma chave para cada provedor</strong> sem sobrescrever as outras. Clique em um provedor abaixo para editar ou ativar.
           </p>
+
+          <!-- Saved Providers Vault Cards -->
+          <div class="provider-vault-grid">
+            <button
+              v-for="p in savedProvidersList"
+              :key="p.id"
+              type="button"
+              class="provider-card"
+              :class="{
+                selected: settingsForm.provider === p.id,
+                'has-key': p.hasKey,
+                active: p.isActive,
+              }"
+              @click="selectProviderCard(p.id)"
+            >
+              <div class="provider-card-top">
+                <strong>{{ p.shortName }}</strong>
+                <span v-if="p.isActive" class="pv-badge active">Ativo</span>
+                <span v-else-if="p.hasKey" class="pv-badge saved">Salva</span>
+                <span v-else class="pv-badge empty">Sem chave</span>
+              </div>
+              <span class="provider-card-key">
+                {{ p.hasKey ? p.keyPreview : 'Clique para adicionar' }}
+              </span>
+            </button>
+          </div>
 
           <div class="settings-fields">
             <label>
-              <span>Provedor</span>
-              <select v-model="settingsForm.provider" @change="onProviderChange">
-                <option v-for="p in providerOptions" :key="p.id" :value="p.id">{{ p.name }}</option>
-              </select>
-            </label>
-
-            <label>
-              <span>Chave de API</span>
+              <span>Chave de API — {{ selectedSavedProvider.shortName }}</span>
               <input
                 v-model="settingsForm.api_key"
                 type="password"
                 autocomplete="off"
-                :placeholder="aiStatus.has_user_key ? `Atual: ${aiStatus.key_preview} (vazio mantém)` : 'Cole sua API Key'"
+                :placeholder="selectedSavedProvider.hasKey ? `Salva: ${selectedSavedProvider.keyPreview} (vazio mantém)` : 'Cole sua API Key aqui'"
                 @blur="settingsForm.api_key.trim() && loadProviderModels()"
               />
               <small>
@@ -847,16 +895,16 @@ onUnmounted(() => {
               {{ testingSettings ? 'Testando...' : 'Testar' }}
             </button>
             <button type="button" class="btn primary tiny" :disabled="savingSettings" @click="handleSaveSettings(false)">
-              {{ savingSettings ? 'Salvando...' : 'Salvar' }}
+              {{ savingSettings ? 'Salvando...' : (selectedSavedProvider.hasKey && !settingsForm.api_key.trim() ? `Usar ${selectedSavedProvider.shortName}` : 'Salvar e Ativar') }}
             </button>
             <button
-              v-if="aiStatus.has_user_key"
+              v-if="selectedSavedProvider.hasKey"
               type="button"
               class="btn ghost tiny danger-text"
               :disabled="savingSettings"
               @click="handleSaveSettings(true)"
             >
-              Remover
+              Remover {{ selectedSavedProvider.shortName }}
             </button>
           </div>
         </div>
@@ -1390,6 +1438,74 @@ onUnmounted(() => {
 }
 
 .settings-top h4 { margin: 0; font-size: 0.92rem; }
+
+.provider-vault-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+}
+
+.provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  text-align: left;
+  padding: 0.55rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.provider-card:hover {
+  border-color: rgba(94, 127, 255, 0.55);
+}
+
+.provider-card.selected {
+  border-color: #5e7fff;
+  background: rgba(94, 127, 255, 0.12);
+}
+
+.provider-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+}
+
+.provider-card-key {
+  font-size: 0.7rem;
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pv-badge {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+}
+
+.pv-badge.active {
+  background: rgba(16, 185, 129, 0.2);
+  color: #10b981;
+}
+
+.pv-badge.saved {
+  background: rgba(94, 127, 255, 0.2);
+  color: #8ea8ff;
+}
+
+.pv-badge.empty {
+  background: var(--border);
+  color: var(--text-secondary);
+}
 
 .settings-fields {
   display: flex;
