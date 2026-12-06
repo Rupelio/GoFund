@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { useAuthStore } from './auth.js'
 import { useAppStore } from './app.js'
 import { transactionsApi } from '../api/transactions.js'
-import { budgetsApi, goalsApi, accountsApi, categoriesApi, projectionApi, summaryApi, investmentsApi } from '../api/resources.js'
+import { budgetsApi, goalsApi, accountsApi, categoriesApi, projectionApi, summaryApi, investmentsApi, marketRatesApi } from '../api/resources.js'
 import { fetchBootstrap } from '../api/bootstrap.js'
 import {
   normalizeTransaction, normalizeBudget, normalizeGoal, normalizeProjection,
@@ -55,6 +55,8 @@ export const useDataStore = defineStore('data', () => {
   const categories = ref([])
   const investmentAssets = ref([])
   const projection = ref(normalizeProjection({}))
+  const marketRates = ref(null)
+  const marketRatesLoading = ref(false)
   const importSnapshotTransactions = ref([])
   const csvSourceMapVersion = ref(0)
   const loading = ref(false)
@@ -360,8 +362,17 @@ export const useDataStore = defineStore('data', () => {
   async function deleteAccount(id) {
     markLocalMutation()
     try {
+      const orphanInitTxns = transactions.value.filter(t => t.accountId === id && isInitialBalanceTransaction(t))
       await accountsApi.remove(auth.token, id)
       markLocalMutation()
+      // Best-effort cleanup of synthetic initial-balance txn if remote backend hasn't been redeployed yet
+      for (const initTxn of orphanInitTxns) {
+        try { await transactionsApi.remove(auth.token, initTxn.id) } catch {}
+      }
+      const removedIds = new Set(orphanInitTxns.map(t => t.id))
+      transactions.value = transactions.value
+        .filter(t => !removedIds.has(t.id))
+        .map(t => (t.accountId === id ? { ...t, accountId: '' } : t))
       accounts.value = accounts.value.filter(a => a.id !== id)
       if (editingAccountId.value === id) editingAccountId.value = null
       app.showMessage('Conta removida.', 'success')
@@ -2386,6 +2397,41 @@ export const useDataStore = defineStore('data', () => {
     return { result, upgradeResult, pairingResult, assetSyncResult }
   }
 
+  // ── Market Rates (BCB Selic / CDI / IPCA) ──────────────
+  async function fetchMarketRates(forceRefresh = false) {
+    if (!auth.token) return null
+    if (marketRates.value && !forceRefresh) return marketRates.value
+    marketRatesLoading.value = true
+    try {
+      const res = await marketRatesApi.get(auth.token, forceRefresh)
+      if (res && typeof res.cdiAnnual === 'number') {
+        marketRates.value = res
+        return res
+      }
+    } catch {
+      // Fallback reference when backend endpoint is unavailable
+      if (!marketRates.value) {
+        marketRates.value = {
+          selicAnnual: 14.25,
+          selicMonthly: 1.12,
+          cdiAnnual: 14.15,
+          cdiMonthly: 1.11,
+          ipca12mAnnual: 4.80,
+          ipcaMonthly: 0.39,
+          realRateAnnual: 8.92,
+          caixinha100CdiMonthly: 1.11,
+          caixinha100CdiNetMonthly: 0.92,
+          caixinha115CdiMonthly: 1.27,
+          referenceDate: new Date().toLocaleDateString('pt-BR'),
+          source: 'referencia',
+        }
+      }
+    } finally {
+      marketRatesLoading.value = false
+    }
+    return marketRates.value
+  }
+
   // ── Password Change ────────────────────────────────────
   async function changePassword(currentPassword, newPassword) {
     const { authApi } = await import('../api/auth.js')
@@ -2410,6 +2456,7 @@ export const useDataStore = defineStore('data', () => {
     return {
     // state
     transactions, budgets, goals, accounts, categories, investmentAssets, projection,
+    marketRates, marketRatesLoading,
     loading, importSnapshotTransactions,
     // editing
     editingTransactionId, editingBudgetId, editingGoalId, editingAccountId, editingCategoryId,
@@ -2429,7 +2476,7 @@ export const useDataStore = defineStore('data', () => {
     syncInvestmentAssetsFromTransactions,
     getCsvSyncMonthlyRates, setCsvSyncMonthlyRates,
     getCsvInvestmentRules, setCsvInvestmentRules,
-    saveProjection, buildProjectionModel,
+    saveProjection, buildProjectionModel, fetchMarketRates,
     sendMonthlySummary, exportCsv,
     parseTransactionsFromCsv, buildExistingFingerprints, buildImportPreview,
     importCsvCore, importCsvBatchCore, executeImport, executeImportJob, undoImportBatch, refreshSnapshot, autoPairInternalTransfers,

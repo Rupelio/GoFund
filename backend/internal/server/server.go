@@ -69,7 +69,9 @@ func New(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
 	catH := handler.NewCategoryHandler(catRepo, timeout)
 	accH := handler.NewAccountHandler(accRepo, txnRepo, timeout)
 	quoteProvider := market.NewYahooQuoteProvider(nil)
+	ratesProvider := market.NewBCBRatesProvider(nil)
 	investmentH := handler.NewInvestmentHandler(investmentRepo, quoteProvider, timeout)
+	marketRatesH := handler.NewMarketRatesHandler(ratesProvider, timeout)
 	bootstrapH := handler.NewBootstrapHandler(userRepo, txnRepo, budgetRepo, goalRepo, projRepo, catRepo, accRepo, investmentRepo, timeout)
 	healthH := handler.NewHealthHandler(pool, timeout, cfg.HealthCheckDBPing, "gestao-api", cfg.AppVersion)
 	meH := handler.NewMeHandler(userRepo, timeout)
@@ -124,6 +126,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
 
 			priv.Get("/me", meH.Handle)
 			priv.Get("/bootstrap", bootstrapH.Handle)
+			priv.Get("/market/rates", marketRatesH.GetBrazilRates)
 			priv.Put("/auth/password", authH.ChangePassword)
 			priv.Post("/summary/send", summaryH.SendMonthlySummary)
 

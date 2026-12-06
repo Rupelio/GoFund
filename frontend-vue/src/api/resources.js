@@ -63,6 +63,15 @@ export const summaryApi = {
   },
 }
 
+export const marketRatesApi = {
+  get(token, refresh = false) {
+    return api.get('/api/market/rates', {
+      token,
+      params: refresh ? { refresh: '1' } : undefined,
+    })
+  },
+}
+
 export const investmentsApi = {
   searchMarket(token, query, limit = 10) {
     return api.get('/api/investments/market/search', {

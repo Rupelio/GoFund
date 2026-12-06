@@ -525,6 +525,16 @@ function goToGoals() {
 function onExternalToggle() {
   toggleWidget()
 }
+function onExternalOpen(e) {
+  const targetTab = e?.detail?.tab
+  if (!isOpen.value) {
+    isOpen.value = true
+    if (!loaded.value) fetchOverview()
+  }
+  if (targetTab === 'spend' || targetTab === 'chat' || targetTab === 'settings') {
+    activeTab.value = targetTab
+  }
+}
 function onKeydown(e) {
   if (e.key === 'Escape' && isOpen.value) {
     isOpen.value = false
@@ -537,11 +547,13 @@ watch(activeTab, (tab) => {
 
 onMounted(() => {
   window.addEventListener('gofund-toggle-assistant', onExternalToggle)
+  window.addEventListener('gofund-open-assistant', onExternalOpen)
   window.addEventListener('keydown', onKeydown)
 })
 
 onUnmounted(() => {
   window.removeEventListener('gofund-toggle-assistant', onExternalToggle)
+  window.removeEventListener('gofund-open-assistant', onExternalOpen)
   window.removeEventListener('keydown', onKeydown)
 })
 </script>
@@ -1584,5 +1596,18 @@ onUnmounted(() => {
 .ai-pop-leave-to {
   opacity: 0;
   transform: translateY(14px) scale(0.96);
+}
+
+@media (max-width: 900px) {
+  .ai-fab {
+    display: none !important;
+  }
+  .ai-drawer {
+    bottom: 74px !important;
+    right: 10px !important;
+    left: 10px !important;
+    width: auto !important;
+    max-width: none !important;
+  }
 }
 </style>

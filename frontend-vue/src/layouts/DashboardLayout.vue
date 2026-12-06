@@ -9,6 +9,36 @@ import { formatCurrency } from '../helpers.js'
 import AppSidebar from '../components/layout/AppSidebar.vue'
 import AppTopbar from '../components/layout/AppTopbar.vue'
 import AssistantWidget from '../components/AssistantWidget.vue'
+import AppIcon from '../components/AppIcon.vue'
+
+const showMoreSheet = ref(false)
+const moreNavItems = [
+  { name: 'accounts', label: 'Contas e Cartões', icon: 'card' },
+  { name: 'goals', label: 'Metas', icon: 'target' },
+  { name: 'investments', label: 'Investimentos', icon: 'trend' },
+  { name: 'installments', label: 'Parcelas', icon: 'calendar' },
+  { name: 'projection', label: 'Projeção', icon: 'chart' },
+  { name: 'reports', label: 'Relatórios', icon: 'file' },
+  { name: 'settings', label: 'Configurações', icon: 'settings' },
+]
+
+function openAssistant() {
+  showMoreSheet.value = false
+  window.dispatchEvent(new CustomEvent('gofund-toggle-assistant'))
+}
+
+function goNewTransaction() {
+  showMoreSheet.value = false
+  app.requestNewTransaction()
+  if (route.name !== 'transactions') {
+    router.push({ name: 'transactions' })
+  }
+}
+
+function navigateMobile(name) {
+  showMoreSheet.value = false
+  router.push({ name })
+}
 
 const auth = useAuthStore()
 const data = useDataStore()
@@ -190,7 +220,7 @@ function handleKeydown(e) {
   }
   if (e.key === 'n' || e.key === 'N') {
     e.preventDefault()
-    router.push({ name: 'transactions' })
+    goNewTransaction()
     return
   }
   if (e.key === 'g' || e.key === 'G') {
@@ -487,28 +517,116 @@ async function undoLastImportBatch() {
       <button class="sidebar-toggle" type="button" aria-label="Menu" @click="app.toggleSidebar">&#9776;</button>
       <div class="sidebar-overlay" :class="{ 'is-open': app.sidebarOpen }" @click="app.closeSidebar"></div>
       <AppSidebar />
-      <div class="content">
+      <div class="content v2-content">
         <AppTopbar>
           <template #actions>
-            <button class="btn ghost tiny" type="button" title="Enviar resumo do mês por email" @click="data.sendMonthlySummary"><i class="fa-solid fa-chart-pie"></i> Resumo</button>
+            <button class="v2-btn" type="button" @click="triggerCsvImport">
+              <AppIcon name="upload" :size="15" />
+              <span>Importar CSV</span>
+            </button>
             <div style="position:relative;display:inline-block">
-              <button class="btn ghost tiny" type="button" @click="showExportMenu = !showExportMenu">Exportar CSV ▾</button>
-              <div v-if="showExportMenu" class="export-dropdown" style="position:absolute;top:100%;right:0;z-index:50;min-width:160px;margin-top:4px;background:var(--surface-alt);border:1px solid var(--border);border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.15);overflow:hidden" @click="showExportMenu = false">
-                <button type="button" style="display:flex;align-items:center;gap:8px;width:100%;padding:0.5rem 0.75rem;border:0;background:transparent;color:var(--text);font-size:0.85rem;cursor:pointer;text-align:left" @mouseenter="$event.target.style.background='var(--surface-hover, rgba(255,255,255,.08))'" @mouseleave="$event.target.style.background='transparent'" @click="data.exportCsv('month')"><i class="fa-solid fa-calendar-day"></i> Mês atual</button>
-                <button type="button" style="display:flex;align-items:center;gap:8px;width:100%;padding:0.5rem 0.75rem;border:0;background:transparent;color:var(--text);font-size:0.85rem;cursor:pointer;text-align:left" @mouseenter="$event.target.style.background='var(--surface-hover, rgba(255,255,255,.08))'" @mouseleave="$event.target.style.background='transparent'" @click="data.exportCsv('all')"><i class="fa-solid fa-calendar"></i> Todos os meses</button>
+              <button class="v2-btn" type="button" data-export-toggle @click="showExportMenu = !showExportMenu">
+                <AppIcon name="download" :size="15" />
+                <span>Exportar</span>
+                <AppIcon name="chevronDown" :size="14" />
+              </button>
+              <div
+                v-if="showExportMenu"
+                class="export-dropdown"
+                style="position:absolute;top:calc(100% + 6px);right:0;z-index:50;min-width:190px;background:var(--v2-surface);border:1px solid var(--v2-border);border-radius:12px;box-shadow:var(--v2-shadow-md);padding:0.35rem;display:flex;flex-direction:column;gap:2px"
+                @click="showExportMenu = false"
+              >
+                <button type="button" class="v2-nav-item" style="border:0;background:transparent;width:100%;cursor:pointer;text-align:left" @click="data.exportCsv('month')">
+                  <AppIcon name="calendar" :size="15" />
+                  <span>CSV do mês atual</span>
+                </button>
+                <button type="button" class="v2-nav-item" style="border:0;background:transparent;width:100%;cursor:pointer;text-align:left" @click="data.exportCsv('all')">
+                  <AppIcon name="file" :size="15" />
+                  <span>CSV de todos os meses</span>
+                </button>
+                <button type="button" class="v2-nav-item" style="border:0;background:transparent;width:100%;cursor:pointer;text-align:left" @click="data.sendMonthlySummary">
+                  <AppIcon name="mail" :size="15" />
+                  <span>Enviar resumo por email</span>
+                </button>
               </div>
             </div>
-            <button class="btn ghost tiny" type="button" @click="triggerCsvImport">Importar</button>
-            <button v-if="csvLastImportBatch" class="btn ghost tiny danger-text" type="button" @click="undoLastImportBatch">
-              <i class="fa-solid fa-rotate-left"></i> Desfazer Ultimo Lote
+            <button v-if="csvLastImportBatch" class="v2-btn danger" type="button" @click="undoLastImportBatch">
+              <AppIcon name="refresh" :size="15" />
+              <span>Desfazer Lote</span>
             </button>
             <input ref="csvInput" type="file" accept=".csv" multiple hidden @change="handleCsvFile" />
-            <button class="btn primary tiny" type="button" @click="router.push({ name: 'transactions' })">+ Nova (N)</button>
+            <button class="v2-btn soft-primary" type="button" title="Assistente Financeiro IA (G)" @click="openAssistant">
+              <AppIcon name="sparkles" :size="15" />
+              <span>Assistente IA</span>
+            </button>
           </template>
         </AppTopbar>
         <RouterView />
       </div>
     </main>
+
+    <!-- Mobile Bottom Tab Bar (<= 900px) -->
+    <nav class="v2-bottom-nav" aria-label="Navegação mobile">
+      <button type="button" class="v2-bnav-btn" :class="{ 'is-active': route.name === 'dashboard' }" @click="navigateMobile('dashboard')">
+        <AppIcon name="home" :size="20" />
+        <span>Início</span>
+      </button>
+      <button type="button" class="v2-bnav-btn" :class="{ 'is-active': route.name === 'transactions' }" @click="navigateMobile('transactions')">
+        <AppIcon name="arrows" :size="20" />
+        <span>Extrato</span>
+      </button>
+      <button type="button" class="v2-bnav-fab" aria-label="Novo Lançamento" @click="goNewTransaction">
+        <AppIcon name="plus" :size="22" :stroke-width="2.4" />
+      </button>
+      <button type="button" class="v2-bnav-btn" :class="{ 'is-active': route.name === 'budgets' }" @click="navigateMobile('budgets')">
+        <AppIcon name="pie" :size="20" />
+        <span>Limites</span>
+      </button>
+      <button type="button" class="v2-bnav-btn" :class="{ 'is-active': showMoreSheet || moreNavItems.some(i => i.name === route.name) }" @click="showMoreSheet = true">
+        <AppIcon name="more" :size="20" />
+        <span>Mais</span>
+      </button>
+    </nav>
+
+    <!-- Mobile "Mais" Sheet -->
+    <div v-if="showMoreSheet" class="v2-more-backdrop" @click.self="showMoreSheet = false">
+      <section class="v2-more-sheet" role="dialog" aria-modal="true" aria-label="Mais opções">
+        <div class="v2-sheet-handle"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.85rem">
+          <strong style="font-size:0.98rem;color:var(--v2-text)">Navegação Completa</strong>
+          <button class="v2-icon-btn" type="button" aria-label="Fechar" @click="showMoreSheet = false">
+            <AppIcon name="x" :size="16" />
+          </button>
+        </div>
+        <div class="v2-more-grid">
+          <button
+            v-for="item in moreNavItems"
+            :key="item.name"
+            type="button"
+            class="v2-more-item"
+            :class="{ 'is-active': route.name === item.name }"
+            @click="navigateMobile(item.name)"
+          >
+            <AppIcon :name="item.icon" :size="18" />
+            <span>{{ item.label }}</span>
+          </button>
+          <button type="button" class="v2-more-item" @click="openAssistant">
+            <AppIcon name="sparkles" :size="18" />
+            <span>Assistente IA</span>
+          </button>
+        </div>
+        <div style="display:flex;gap:0.6rem;margin-top:0.9rem;padding-top:0.85rem;border-top:1px solid var(--v2-border)">
+          <button type="button" class="v2-btn" style="flex:1" @click="app.toggleTheme">
+            <AppIcon :name="app.theme === 'dark' ? 'sun' : 'moon'" :size="15" />
+            <span>{{ app.theme === 'dark' ? 'Modo Claro' : 'Modo Escuro' }}</span>
+          </button>
+          <button type="button" class="v2-btn danger" @click="auth.logout(); router.push({ name: 'login' })">
+            <AppIcon name="logout" :size="15" />
+            <span>Sair</span>
+          </button>
+        </div>
+      </section>
+    </div>
 
     <!-- Floating AI Chatbot Widget (available across all pages) -->
     <AssistantWidget />
@@ -558,7 +676,7 @@ async function undoLastImportBatch() {
           </div>
           <label style="font-weight:600;font-size:0.85rem">Conta
             <select v-model="csvAccountSelect" style="margin-top:0.25rem;width:100%">
-              <option value="__new__">➕ Criar nova conta</option>
+              <option value="__new__">+ Criar nova conta</option>
               <option v-for="acc in sortedAccounts" :key="acc.id" :value="acc.id">{{ acc.name }} ({{ acc.type }})</option>
               <option value="">Não vincular a nenhuma conta</option>
             </select>

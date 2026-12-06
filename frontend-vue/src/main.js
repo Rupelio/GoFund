@@ -4,6 +4,7 @@ import App from './App.vue'
 import router from './router/index.js'
 import './assets/styles/variables.css'
 import './assets/styles/base.css'
+import './assets/styles/v2-theme.css'
 
 if (typeof window !== 'undefined') {
   window.__deferredPwaPrompt = null

@@ -1,42 +1,80 @@
 <template>
-  <div>
-    <section class="panel-grid">
-      <!-- Password Change — exact legacy HTML (line 243-245) -->
-      <article class="panel"><header class="panel-head"><h2>Segurança</h2></header>
-        <form class="form-stack" @submit.prevent="handleChangePassword">
-          <label>Senha Atual<input v-model="pw.current" type="password" required minlength="8" autocomplete="current-password"/></label>
-          <label>Nova Senha<input v-model="pw.newPw" type="password" required minlength="8" autocomplete="new-password"/></label>
-          <label>Confirmar<input v-model="pw.confirm" type="password" required minlength="8" autocomplete="new-password"/></label>
-          <div class="row-actions"><button class="btn primary" type="submit">Alterar Senha</button></div>
-        </form>
-      </article>
+  <div class="v2-settings-grid">
+    <!-- Left Internal Sub-Navigation -->
+    <aside class="v2-card v2-settings-nav">
+      <button
+        v-for="tab in sections"
+        :key="tab.id"
+        type="button"
+        class="v2-snav-btn"
+        :class="{ 'is-active': activeSection === tab.id, danger: tab.danger }"
+        @click="activeSection = tab.id"
+      >
+        <AppIcon :name="tab.icon" :size="16" />
+        <span>{{ tab.label }}</span>
+      </button>
+    </aside>
 
-      <!-- Categories — exact legacy HTML (line 246-249) + renderCategories() output -->
-      <article class="panel"><header class="panel-head"><h2>KPIs</h2></header>
-        <div class="kpi-tools">
-          <div class="info-banner kpi-info">
-            <p><strong><i class="fa-solid fa-chart-line"></i> Impacto das transferências nos KPIs</strong></p>
-            <p>Desligado: modo CSV real (entrada/saída exatamente como no extrato).</p>
-            <p>Ligado: transferências internas pareadas deixam de inflar receita/despesa.</p>
+    <!-- Right Content Panel -->
+    <section class="v2-card v2-settings-content">
+      <!-- 1. Aparência & App Mobile -->
+      <template v-if="activeSection === 'mobile'">
+        <h2 class="v2-card-title">Aparência e App Mobile</h2>
+        <p class="v2-card-sub" style="margin-bottom:1.1rem">
+          Alterne entre Modo Claro e Modo Escuro e configure a instalação no celular.
+        </p>
+
+        <div class="v2-set-block">
+          <div>
+            <strong>Aparência do Sistema</strong>
+            <p>Alterne instantaneamente entre Claro (Editorial) e Escuro (Obsidian).</p>
           </div>
-          <label class="banner-dont-show kpi-toggle">
-            <input v-model="neutralizeInternalTransfersInKpis" type="checkbox" />
-            <span>Neutralizar transferências internas entre contas próprias nos KPIs</span>
-          </label>
-          <div class="row-actions">
-            <button class="btn ghost tiny" type="button" :disabled="pairingTransfers" @click="handlePairOldTransfers">
-              <i class="fa-solid fa-shuffle"></i>
-              {{ pairingTransfers ? 'Pareando...' : 'Parear transferências antigas' }}
+          <div style="display:flex;gap:0.45rem">
+            <button type="button" class="v2-btn sm" :class="{ primary: app.theme === 'light' }" @click="app.setTheme('light')">
+              <AppIcon name="sun" :size="14" />
+              <span>Claro</span>
+            </button>
+            <button type="button" class="v2-btn sm" :class="{ primary: app.theme === 'dark' }" @click="app.setTheme('dark')">
+              <AppIcon name="moon" :size="14" />
+              <span>Escuro</span>
             </button>
           </div>
         </div>
-      </article>
 
-      <article class="panel"><header class="panel-head"><h2>Categorias</h2></header>
-        <form class="form-stack" @submit.prevent="handleCategorySubmit">
-          <div class="row-2">
-            <label>Nome<input v-model="catForm.name" type="text" placeholder="Ex: Alimentação" maxlength="40" required/></label>
-            <label>Tipo
+        <div id="instalar-app" class="v2-set-block" style="flex-direction:column;align-items:stretch">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap">
+            <div>
+              <strong>Aplicativo no Celular (PWA / Capacitor)</strong>
+              <p v-if="isStandalone">Você já está usando o GoFund em modo aplicativo instalado.</p>
+              <p v-else>Instale na tela inicial agora ou prepare a captura automática de notificações bancárias.</p>
+            </div>
+            <button v-if="!isStandalone && canPromptInstall" class="v2-btn primary sm" type="button" @click="handlePwaInstall">
+              <AppIcon name="download" :size="14" />
+              <span>Instalar App Agora</span>
+            </button>
+          </div>
+          <div v-if="!isStandalone" class="v2-install-tips">
+            <p><strong>Android (Chrome):</strong> abra o menu do navegador e toque em <em>Instalar aplicativo</em>.</p>
+            <p><strong>iPhone (Safari):</strong> toque em <em>Compartilhar</em> e escolha <em>Adicionar à Tela de Início</em>.</p>
+          </div>
+        </div>
+      </template>
+
+      <!-- 2. Categorias Personalizadas (ZERO EMOJIS - Pure Vector Icons) -->
+      <template v-else-if="activeSection === 'categories'">
+        <h2 class="v2-card-title">Categorias Personalizadas</h2>
+        <p class="v2-card-sub" style="margin-bottom:1rem">
+          Crie ou edite categorias usando ícones vetoriais limpos (sem emojis).
+        </p>
+
+        <form class="v2-cat-form" @submit.prevent="handleCategorySubmit">
+          <div class="v2-cat-row">
+            <label class="v2-field">
+              <span>Nome</span>
+              <input v-model="catForm.name" type="text" placeholder="Ex: Academia, Pet..." maxlength="40" required />
+            </label>
+            <label class="v2-field">
+              <span>Tipo</span>
               <select v-model="catForm.type" required>
                 <option value="todas">Todas</option>
                 <option value="receita">Receita</option>
@@ -45,99 +83,139 @@
               </select>
             </label>
           </div>
-          <label>Ícone<input v-model="catForm.icon" type="text" placeholder="📁" maxlength="4"/></label>
-          <div class="row-actions">
-            <button class="btn primary" type="submit">{{ editingCatId ? 'Atualizar' : 'Criar Categoria' }}</button>
-            <button v-if="editingCatId" class="btn ghost" type="button" @click="cancelCatEdit">Cancelar</button>
+
+          <div class="v2-field">
+            <span>Ícone Vetorial</span>
+            <div class="v2-icon-picker">
+              <button
+                v-for="opt in CATEGORY_ICON_CHOICES"
+                :key="opt.id"
+                type="button"
+                class="v2-icon-choice"
+                :class="{ active: catForm.icon === opt.id }"
+                :title="opt.label"
+                @click="catForm.icon = opt.id"
+              >
+                <AppIcon :name="opt.id" :size="16" />
+              </button>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:0.5rem">
+            <button class="v2-btn primary sm" type="submit">{{ editingCatId ? 'Atualizar Categoria' : 'Criar Categoria' }}</button>
+            <button v-if="editingCatId" class="v2-btn sm" type="button" @click="cancelCatEdit">Cancelar</button>
           </div>
         </form>
-        <div class="stack-list" style="margin-top:1.25rem">
-          <!-- Empty state — exact legacy (line 1546) -->
-          <template v-if="!allCategories.length">
-            <div class="info-banner">
-              <p><strong><i class="fa-solid fa-tags"></i> Categorias Personalizadas</strong></p>
-              <p>Crie categorias personalizadas para organizar suas movimentações. O sistema já possui categorias padrão, mas você pode adicionar as suas.</p>
-            </div>
-            <p class="empty-state">Nenhuma categoria personalizada. Use o formulário acima para criar novas categorias.</p>
-          </template>
-          <!-- Categories grid — exact legacy renderCategories() output (lines 1550-1566) -->
-          <div v-else class="categories-grid">
-            <div v-for="c in allCategories" :key="c.name" class="category-chip" :class="{ 'cat-readonly': !c.isCustom }">
-              <span class="cat-icon">{{ c.icon || '' }}</span>
-              <div class="cat-info">
-                <div class="cat-name">{{ c.name }}</div>
-                <div class="cat-type">{{ typeLabels[c.type] || c.type }}</div>
-              </div>
-              <div v-if="c.isCustom" class="cat-actions">
-                <button class="mini-btn" type="button" @click="editCategory(c)">Editar</button>
-                <button class="mini-btn" type="button" @click="deleteCategory(c)">Excluir</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </article>
 
-      <!-- App Mobile (PWA) -->
-      <article id="instalar-app" class="panel">
-        <header class="panel-head"><h2>Aplicativo no Celular (PWA)</h2></header>
-        <div class="kpi-tools">
-          <div class="info-banner kpi-info">
-            <p><strong><i class="fa-solid fa-mobile-screen-button"></i> Instale o GoFund na tela inicial do celular</strong></p>
-            <p v-if="isStandalone">Você já está usando o GoFund em modo aplicativo instalado.</p>
-            <template v-else>
-              <p><strong>No Android (Chrome):</strong> clique no botão abaixo ou abra o menu <strong>⋮</strong> do navegador e toque em <strong>"Instalar aplicativo"</strong> / <strong>"Adicionar à tela inicial"</strong>.</p>
-              <p><strong>No iPhone (Safari):</strong> abra o site no Safari, toque em <strong>Compartilhar</strong> (<i class="fa-solid fa-arrow-up-from-bracket"></i>) na barra inferior e escolha <strong>"Adicionar à Tela de Início"</strong>.</p>
-            </template>
-          </div>
-          <div v-if="!isStandalone" class="row-actions">
-            <button
-              v-if="canPromptInstall"
-              class="btn primary tiny"
-              type="button"
-              @click="handlePwaInstall"
-            >
-              <i class="fa-solid fa-download"></i> Instalar App Agora
-            </button>
-            <span v-else class="pwa-hint-text">
-              Abra o site no Chrome (Android) ou Safari (iPhone) pelo endereço HTTPS para instalar na tela inicial.
+        <div v-if="allCategories.length" class="v2-cats-grid">
+          <div v-for="c in allCategories" :key="c.name" class="v2-cat-card">
+            <span class="v2-cat-ic">
+              <AppIcon :name="getCategoryIconName(c.name, c.icon)" :size="16" />
             </span>
+            <div style="flex:1;min-width:0">
+              <strong class="v2-cat-name">{{ c.name }}</strong>
+              <span class="v2-cat-type">{{ typeLabels[c.type] || c.type }}</span>
+            </div>
+            <div v-if="c.isCustom" style="display:flex;gap:0.25rem">
+              <button class="v2-icon-btn" type="button" title="Editar" @click="editCategory(c)">
+                <AppIcon name="edit" :size="14" />
+              </button>
+              <button class="v2-icon-btn" type="button" title="Excluir" @click="deleteCategory(c)">
+                <AppIcon name="trash" :size="14" />
+              </button>
+            </div>
           </div>
         </div>
-      </article>
+      </template>
 
-      <!-- Shortcuts — exact legacy HTML (line 250-252) -->
-      <article class="panel"><header class="panel-head"><h2>Atalhos</h2></header>
-        <div class="shortcut-list">
-          <div class="shortcut-row"><kbd>N</kbd><span>Nova transação</span></div>
-          <div class="shortcut-row"><kbd>G</kbd><span>Abrir/fechar Assistente IA</span></div>
-          <div class="shortcut-row"><kbd>←</kbd><span>Mês anterior</span></div>
-          <div class="shortcut-row"><kbd>→</kbd><span>Próximo mês</span></div>
-          <div class="shortcut-row"><kbd>/</kbd><span>Buscar</span></div>
-          <div class="shortcut-row"><kbd>Esc</kbd><span>Cancelar</span></div>
-          <div class="shortcut-row"><kbd>1–0</kbd><span>Navegar páginas</span></div>
-        </div>
-      </article>
+      <!-- 3. KPIs e Atalhos -->
+      <template v-else-if="activeSection === 'kpis'">
+        <h2 class="v2-card-title">KPIs e Atalhos de Teclado</h2>
+        <p class="v2-card-sub" style="margin-bottom:1rem">
+          Controle como transferências entre contas próprias afetam seus indicadores.
+        </p>
 
-      <!-- Danger Zone (moved out of global topbar to prevent accidental taps on mobile) -->
-      <article class="panel danger-zone-panel">
-        <header class="panel-head"><h2>Zona de Perigo</h2></header>
-        <div class="kpi-tools">
-          <div class="info-banner kpi-info">
-            <p><strong><i class="fa-solid fa-triangle-exclamation" style="color:var(--danger)"></i> Apagar todas as movimentações</strong></p>
-            <p>Remove permanentemente todas as {{ data.transactions.length }} movimentação(ões) cadastradas na sua conta. Esta ação não pode ser desfeita.</p>
-          </div>
-          <div class="row-actions">
-            <button
-              class="btn ghost tiny danger-text"
-              type="button"
-              :disabled="!data.transactions.length"
-              @click="handleDeleteAllTransactions"
-            >
-              <i class="fa-solid fa-trash"></i> Apagar Todas as Movimentações
+        <div class="v2-set-block" style="flex-direction:column;align-items:stretch;gap:0.75rem">
+          <label style="display:flex;align-items:center;gap:0.6rem;cursor:pointer;font-size:0.88rem;font-weight:600;color:var(--v2-text)">
+            <input v-model="neutralizeInternalTransfersInKpis" type="checkbox" />
+            <span>Neutralizar transferências internas entre contas próprias nos KPIs</span>
+          </label>
+          <p style="margin:0;font-size:0.8rem;color:var(--v2-text-3)">
+            Quando ligado, transferências pareadas entre suas contas deixam de inflar receitas e despesas no mês.
+          </p>
+          <div>
+            <button class="v2-btn sm" type="button" :disabled="pairingTransfers" @click="handlePairOldTransfers">
+              <AppIcon name="arrows" :size="14" />
+              <span>{{ pairingTransfers ? 'Pareando...' : 'Parear transferências antigas' }}</span>
             </button>
           </div>
         </div>
-      </article>
+
+        <h3 style="margin:1.25rem 0 0.65rem;font-size:0.9rem;color:var(--v2-text)">Atalhos Rápidos</h3>
+        <div class="v2-shortcuts">
+          <div class="v2-sc-row"><kbd>N</kbd><span>Novo lançamento</span></div>
+          <div class="v2-sc-row"><kbd>G</kbd><span>Abrir/fechar Assistente IA</span></div>
+          <div class="v2-sc-row"><kbd>← / →</kbd><span>Mês anterior / próximo mês</span></div>
+          <div class="v2-sc-row"><kbd>/</kbd><span>Buscar no extrato</span></div>
+          <div class="v2-sc-row"><kbd>Esc</kbd><span>Fechar janelas</span></div>
+          <div class="v2-sc-row"><kbd>1–0</kbd><span>Navegar entre páginas</span></div>
+        </div>
+      </template>
+
+      <!-- 4. Conta e Segurança -->
+      <template v-else-if="activeSection === 'security'">
+        <h2 class="v2-card-title">Conta e Segurança</h2>
+        <p class="v2-card-sub" style="margin-bottom:1rem">
+          Atualize sua senha de acesso ao GoFund.
+        </p>
+
+        <form class="v2-sec-form" @submit.prevent="handleChangePassword">
+          <label class="v2-field">
+            <span>Senha Atual</span>
+            <input v-model="pw.current" type="password" required minlength="8" autocomplete="current-password" />
+          </label>
+          <label class="v2-field">
+            <span>Nova Senha (mín. 8 caracteres, letras e números)</span>
+            <input v-model="pw.newPw" type="password" required minlength="8" autocomplete="new-password" />
+          </label>
+          <label class="v2-field">
+            <span>Confirmar Nova Senha</span>
+            <input v-model="pw.confirm" type="password" required minlength="8" autocomplete="new-password" />
+          </label>
+          <div>
+            <button class="v2-btn primary" type="submit">Alterar Senha</button>
+          </div>
+        </form>
+      </template>
+
+      <!-- 5. Zona de Perigo -->
+      <template v-else-if="activeSection === 'danger'">
+        <h2 class="v2-card-title v2-tone-red">Zona de Perigo</h2>
+        <p class="v2-card-sub" style="margin-bottom:1rem">
+          Ações irreversíveis na sua base de lançamentos.
+        </p>
+
+        <div class="v2-danger-box">
+          <div style="display:flex;align-items:flex-start;gap:0.65rem">
+            <AppIcon name="alert" :size="20" class="v2-tone-red" />
+            <div>
+              <strong style="color:var(--v2-text)">Apagar todas as movimentações</strong>
+              <p style="margin:0.25rem 0 0;font-size:0.83rem;color:var(--v2-text-2)">
+                Remove permanentemente todas as <strong>{{ data.transactions.length }}</strong> movimentação(ões) cadastradas. Esta ação não pode ser desfeita.
+              </p>
+            </div>
+          </div>
+          <button
+            class="v2-btn danger"
+            type="button"
+            :disabled="!data.transactions.length"
+            @click="handleDeleteAllTransactions"
+          >
+            <AppIcon name="trash" :size="15" />
+            <span>Apagar Todas as Movimentações</span>
+          </button>
+        </div>
+      </template>
     </section>
   </div>
 </template>
@@ -147,6 +225,8 @@ import { ref, computed, inject } from 'vue'
 import { useDataStore } from '../stores/data.js'
 import { useAppStore } from '../stores/app.js'
 import { usePwaInstall } from '../composables/usePwaInstall.js'
+import AppIcon from '../components/AppIcon.vue'
+import { CATEGORY_ICON_CHOICES, getCategoryIconName } from '../utils/categoryIcons.js'
 import { defaultCategoryTypes } from '../helpers.js'
 
 const data = useDataStore()
@@ -154,11 +234,18 @@ const app = useAppStore()
 const confirm = inject('confirm')
 const { canPromptInstall, isStandalone, installPwa } = usePwaInstall()
 
+const activeSection = ref('mobile')
+const sections = [
+  { id: 'mobile', label: 'Aparência & App Mobile', icon: 'smartphone' },
+  { id: 'categories', label: 'Categorias Personalizadas', icon: 'tag' },
+  { id: 'kpis', label: 'KPIs e Atalhos', icon: 'sliders' },
+  { id: 'security', label: 'Conta e Segurança', icon: 'shield' },
+  { id: 'danger', label: 'Zona de Perigo', icon: 'trash', danger: true },
+]
+
 async function handlePwaInstall() {
   const res = await installPwa()
-  if (res === 'installed') {
-    app.showMessage('GoFund instalado com sucesso!', 'success')
-  }
+  if (res === 'installed') app.showMessage('GoFund instalado com sucesso.', 'success')
 }
 
 const typeLabels = { receita: 'Receita', despesa: 'Despesa', investimento: 'Investimento', todas: 'Todas' }
@@ -172,13 +259,12 @@ const pairingTransfers = ref(false)
 async function handlePairOldTransfers() {
   if (pairingTransfers.value) return
   const ok = await confirm({
-    title: 'Parear transferencias antigas',
-    message: 'Deseja tentar parear transferencias antigas entre contas proprias agora?',
+    title: 'Parear transferências antigas',
+    message: 'Deseja tentar parear transferências antigas entre contas próprias agora?',
     confirmLabel: 'Parear',
     tone: 'info',
   })
   if (!ok) return
-
   pairingTransfers.value = true
   try {
     await data.refreshSnapshot()
@@ -186,14 +272,12 @@ async function handlePairOldTransfers() {
     const paired = Number(result?.paired || 0)
     const updated = Number(result?.updated || 0)
     const failed = Number(result?.failed || 0)
-    let msg = paired > 0
-      ? `${paired} transferencia(s) interna(s) identificada(s).`
-      : 'Nenhum novo par de transferencia interna encontrado.'
+    let msg = paired > 0 ? `${paired} transferência(s) interna(s) identificada(s).` : 'Nenhum novo par encontrado.'
     if (updated > 0) msg += ` ${updated} registro(s) atualizado(s).`
-    if (failed > 0) msg += ` ${failed} falha(s) ao atualizar.`
+    if (failed > 0) msg += ` ${failed} falha(s).`
     app.showMessage(msg, failed > 0 ? 'info' : (updated > 0 ? 'success' : 'info'))
   } catch (e) {
-    app.showMessage(`Falha ao parear transferencias antigas. (${e.message || ''})`, 'error')
+    app.showMessage(`Falha ao parear transferências. (${e.message || ''})`, 'error')
   } finally {
     pairingTransfers.value = false
   }
@@ -217,45 +301,20 @@ async function handleDeleteAllTransactions() {
   if (ok2) await data.deleteAllTransactions()
 }
 
-// Password change
 const pw = ref({ current: '', newPw: '', confirm: '' })
 function handleChangePassword() {
-  if (!pw.value.current) {
-    app.showMessage('Informe a senha atual.', 'error')
-    return
-  }
-  if (pw.value.newPw.length < 8) {
-    app.showMessage('Nova senha deve ter no mínimo 8 caracteres.', 'error')
-    return
-  }
-  if (pw.value.newPw !== pw.value.confirm) {
-    app.showMessage('As senhas não conferem.', 'error')
-    return
-  }
-  if (!/[a-zA-Z]/.test(pw.value.newPw) || !/\d/.test(pw.value.newPw)) {
-    app.showMessage('Nova senha deve conter letras e números.', 'error')
-    return
-  }
+  if (!pw.value.current) { app.showMessage('Informe a senha atual.', 'error'); return }
+  if (pw.value.newPw.length < 8) { app.showMessage('Nova senha deve ter no mínimo 8 caracteres.', 'error'); return }
+  if (pw.value.newPw !== pw.value.confirm) { app.showMessage('As senhas não conferem.', 'error'); return }
+  if (!/[a-zA-Z]/.test(pw.value.newPw) || !/\d/.test(pw.value.newPw)) { app.showMessage('Nova senha deve conter letras e números.', 'error'); return }
   data.changePassword(pw.value.current, pw.value.newPw).then(ok => {
     if (ok) pw.value = { current: '', newPw: '', confirm: '' }
   })
 }
 
-const defaultCategoryIcons = {
-  alimentação: '🍔', transporte: '🚗', moradia: '🏠', saúde: '💊', educação: '📚',
-  lazer: '🎯', compras: '🛍️', 'compras online': '📦', supermercado: '🛒',
-  assinaturas: '🔁', contas: '🧾', impostos: '🏛️', vestuário: '👕', pet: '🐾',
-  internet: '🌐', seguros: '🛡️', fatura: '💳', salário: '💼', transferência: '⇄',
-  investimento: '📈', investimentos: '📈', ações: '📈', acoes: '📈', fiis: '🏢',
-  'renda fixa': '🏦', cripto: '🪙', outros: '📁',
-}
-
-// Category CRUD — exact legacy renderCategories() merge logic (lines 1528-1543)
 const allCategories = computed(() => {
   const catMap = new Map()
-  data.categories.forEach(c => {
-    catMap.set(c.name.toLowerCase(), { ...c, isCustom: true })
-  })
+  data.categories.forEach(c => catMap.set(c.name.toLowerCase(), { ...c, isCustom: true }))
   const usedCats = new Set(data.transactions.map(t => t.category).filter(Boolean))
   usedCats.forEach(name => {
     const key = name.toLowerCase()
@@ -264,7 +323,7 @@ const allCategories = computed(() => {
         id: null,
         name: key === 'acoes' ? 'Ações' : name,
         type: defaultCategoryTypes[key] || 'todas',
-        icon: defaultCategoryIcons[key] || '🏷️',
+        icon: getCategoryIconName(name),
         isCustom: false,
       })
     }
@@ -272,54 +331,150 @@ const allCategories = computed(() => {
   return [...catMap.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
 })
 
-const catForm = ref({ name: '', type: 'todas', icon: '📁' })
+const catForm = ref({ name: '', type: 'todas', icon: 'tag' })
 const editingCatId = computed(() => data.editingCategoryId)
 
 function handleCategorySubmit() {
-  data.saveCategory({ name: catForm.value.name, type: catForm.value.type, icon: catForm.value.icon }).then(ok => {
+  data.saveCategory({ name: catForm.value.name, type: catForm.value.type, icon: catForm.value.icon || 'tag' }).then(ok => {
     if (ok) resetCatForm()
   })
 }
-function resetCatForm() { catForm.value = { name: '', type: 'todas', icon: '📁' }; data.editingCategoryId = null }
+function resetCatForm() { catForm.value = { name: '', type: 'todas', icon: 'tag' }; data.editingCategoryId = null }
 function editCategory(c) {
   data.editingCategoryId = c.id
-  catForm.value = { name: c.name, type: c.type || 'todas', icon: c.icon || '📁' }
+  catForm.value = { name: c.name, type: c.type || 'todas', icon: getCategoryIconName(c.name, c.icon) }
 }
 function cancelCatEdit() { resetCatForm() }
 async function deleteCategory(c) {
-  const ok = await confirm({
-    title: 'Excluir categoria',
-    message: `Excluir a categoria "${c.name}"?`,
-    confirmLabel: 'Excluir',
-    tone: 'danger'
-  })
+  const ok = await confirm({ title: 'Excluir categoria', message: `Excluir a categoria "${c.name}"?`, confirmLabel: 'Excluir', tone: 'danger' })
   if (!ok) return
   data.deleteCategory(c.id)
 }
 </script>
 
 <style scoped>
-.kpi-tools {
+.v2-settings-grid {
   display: grid;
-  gap: 0.85rem;
+  grid-template-columns: 245px minmax(0, 1fr);
+  gap: 1.15rem;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .v2-settings-grid { grid-template-columns: 1fr; }
+}
+.v2-settings-nav {
+  padding: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.v2-snav-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--v2-text-2);
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.v2-snav-btn:hover { background: var(--v2-surface-hover); color: var(--v2-text); }
+.v2-snav-btn.is-active { background: var(--v2-primary-soft); color: var(--v2-primary); font-weight: 700; }
+.v2-snav-btn.danger { color: var(--v2-red); }
+.v2-snav-btn.danger.is-active { background: var(--v2-red-soft); color: var(--v2-red); }
+
+.v2-set-block {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem;
+  border-radius: 12px;
+  background: var(--v2-surface-2);
+  border: 1px solid var(--v2-border);
+  margin-bottom: 0.85rem;
+  flex-wrap: wrap;
+}
+.v2-set-block strong { font-size: 0.9rem; color: var(--v2-text); }
+.v2-set-block p { margin: 0.2rem 0 0; font-size: 0.8rem; color: var(--v2-text-3); }
+.v2-install-tips { margin-top: 0.65rem; padding-top: 0.65rem; border-top: 1px solid var(--v2-border); display: flex; flex-direction: column; gap: 0.3rem; }
+.v2-install-tips p { margin: 0; font-size: 0.8rem; color: var(--v2-text-2); }
+
+.v2-cat-form { display: flex; flex-direction: column; gap: 0.85rem; margin-bottom: 1.25rem; }
+.v2-cat-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+@media (max-width: 600px) { .v2-cat-row { grid-template-columns: 1fr; } }
+.v2-field { display: flex; flex-direction: column; gap: 0.3rem; }
+.v2-field > span { font-size: 0.78rem; font-weight: 700; color: var(--v2-text-2); }
+
+.v2-icon-picker { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.v2-icon-choice {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--v2-border);
+  background: var(--v2-surface-2);
+  color: var(--v2-text-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.v2-icon-choice.active {
+  background: var(--v2-primary);
+  border-color: var(--v2-primary);
+  color: #fff;
 }
 
-.kpi-toggle {
-  margin-top: 0.15rem;
-  font-size: 0.9rem;
-  color: var(--text-secondary);
+.v2-cats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.65rem;
+}
+.v2-cat-card {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 12px;
+  background: var(--v2-surface-2);
+  border: 1px solid var(--v2-border);
+}
+.v2-cat-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--v2-primary-soft);
+  color: var(--v2-primary);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.v2-cat-name { display: block; font-size: 0.85rem; color: var(--v2-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v2-cat-type { font-size: 0.73rem; color: var(--v2-text-3); }
+
+.v2-shortcuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0.55rem; }
+.v2-sc-row {
+  display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 0.75rem;
+  border-radius: 10px; background: var(--v2-surface-2); border: 1px solid var(--v2-border); font-size: 0.82rem; color: var(--v2-text-2);
+}
+.v2-sc-row kbd {
+  padding: 0.15rem 0.45rem; border-radius: 6px; background: var(--v2-surface); border: 1px solid var(--v2-border-strong);
+  font-family: 'JetBrains Mono', monospace; font-size: 0.74rem; font-weight: 700; color: var(--v2-text);
 }
 
-.kpi-info p + p {
-  margin-top: 0.35rem;
-}
-
-.kpi-tools .row-actions {
-  padding-top: 0;
-}
-
-.pwa-hint-text {
-  font-size: 0.82rem;
-  color: var(--text-secondary);
+.v2-sec-form { max-width: 420px; display: flex; flex-direction: column; gap: 0.85rem; }
+.v2-danger-box {
+  padding: 1.1rem;
+  border-radius: 14px;
+  background: var(--v2-red-soft);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  align-items: flex-start;
 }
 </style>

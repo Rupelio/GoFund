@@ -1,383 +1,212 @@
 <template>
-  <div>
-    <section class="panel-grid">
-      <article class="panel panel-large">
-        <header class="panel-head row-between">
-          <h2>Carteira de Investimentos</h2>
-          <div class="header-actions">
-            <button
-              class="btn ghost tiny"
-              type="button"
-              :disabled="syncingAssetsFromCsv"
-              @click="handleSyncAssetsFromCsv"
-            >
-              <i class="fa-solid fa-wand-magic-sparkles"></i>
-              {{ syncingAssetsFromCsv ? 'Sincronizando...' : 'Sincronizar ativos do CSV' }}
-            </button>
-            <button
-              class="btn ghost tiny"
-              type="button"
-              :disabled="refreshingAllQuotes"
-              @click="handleRefreshAllQuotes"
-            >
-              <i class="fa-solid fa-arrows-rotate"></i>
-              {{ refreshingAllQuotes ? 'Atualizando...' : 'Atualizar cotações de mercado' }}
-            </button>
+  <div class="v2-inv-page">
+    <!-- Top 3-Tab Bar + Global Actions -->
+    <div class="v2-inv-bar">
+      <div class="v2-tabs" role="tablist">
+        <button type="button" class="v2-tab" :class="{ 'is-active': activeInvTab === 'carteira' }" @click="activeInvTab = 'carteira'">
+          <AppIcon name="trend" :size="15" />
+          <span>Carteira ({{ sortedAssets.length }} ativos)</span>
+        </button>
+        <button type="button" class="v2-tab" :class="{ 'is-active': activeInvTab === 'fluxo' }" @click="activeInvTab = 'fluxo'">
+          <AppIcon name="arrows" :size="15" />
+          <span>Aportes e Resgates</span>
+        </button>
+        <button type="button" class="v2-tab" :class="{ 'is-active': activeInvTab === 'csv' }" @click="activeInvTab = 'csv'">
+          <AppIcon name="settings" :size="15" />
+          <span>Automação CSV (Avançado)</span>
+        </button>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+        <button
+          class="v2-btn sm"
+          type="button"
+          :disabled="refreshingAllQuotes"
+          @click="handleRefreshAllQuotes"
+        >
+          <AppIcon name="refresh" :size="14" />
+          <span>{{ refreshingAllQuotes ? 'Atualizando...' : 'Atualizar cotações' }}</span>
+        </button>
+        <button
+          class="v2-btn primary sm"
+          type="button"
+          @click="openAssetEditor()"
+        >
+          <AppIcon name="plus" :size="14" />
+          <span>Novo Ativo</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Official BCB Rates Mini-Strip -->
+    <section v-if="marketRates" class="v2-card v2-inv-bcb">
+      <div class="v2-inv-bcb-items">
+        <span class="v2-badge primary">BCB Oficial</span>
+        <span>Selic: <strong class="v2-mono">{{ marketRates.selicAnnual.toFixed(2) }}% a.a.</strong></span>
+        <span>•</span>
+        <span>CDI: <strong class="v2-mono">{{ marketRates.cdiAnnual.toFixed(2) }}% a.a.</strong> ({{ marketRates.cdiMonthly.toFixed(2) }}%/mês)</span>
+        <span>•</span>
+        <span>Caixinha 100% CDI líq.: <strong class="v2-mono v2-tone-green">~{{ marketRates.caixinha100CdiNetMonthly.toFixed(2) }}%/mês</strong></span>
+        <span>•</span>
+        <span>IPCA 12m: <strong class="v2-mono">{{ marketRates.ipca12mAnnual.toFixed(2) }}%</strong></span>
+      </div>
+      <button class="v2-btn sm" type="button" :disabled="data.marketRatesLoading" @click="data.fetchMarketRates(true)">
+        <AppIcon name="refresh" :size="13" />
+        <span>Atualizar BCB</span>
+      </button>
+    </section>
+
+    <!-- TAB 1: CARTEIRA -->
+    <template v-if="activeInvTab === 'carteira'">
+      <section class="v2-kpi-grid">
+        <article class="v2-kpi-card">
+          <span class="v2-kpi-label">Valor Atual da Carteira</span>
+          <strong class="v2-kpi-val">{{ formatCurrency(totalMarketBRL) }}</strong>
+          <span class="v2-kpi-sub">Custo total aplicado: {{ formatCurrency(totalCostBRL) }}</span>
+        </article>
+        <article class="v2-kpi-card">
+          <span class="v2-kpi-label">Resultado Acumulado (P/L)</span>
+          <strong class="v2-kpi-val" :class="totalPnLBRL >= 0 ? 'v2-tone-green' : 'v2-tone-red'">
+            {{ totalPnLBRL >= 0 ? '+' : '' }}{{ formatCurrency(totalPnLBRL) }}
+          </strong>
+          <span class="v2-kpi-sub">
+            {{ totalCostBRL > 0 ? `${((totalPnLBRL / totalCostBRL) * 100).toFixed(1)}% sobre o capital investido` : 'Aguardando ativos' }}
+          </span>
+        </article>
+        <article class="v2-kpi-card">
+          <span class="v2-kpi-label">Projeção em 12 Meses</span>
+          <strong class="v2-kpi-val v2-tone-primary">{{ formatCurrency(totalProjectedBRL) }}</strong>
+          <span class="v2-kpi-sub">Aportes neste mês: {{ formatCurrency(monthlyInvested) }}</span>
+        </article>
+      </section>
+
+      <p v-if="nonBRLAssetsCount > 0" class="v2-kpi-sub">
+        {{ nonBRLAssetsCount }} ativo(s) em moeda diferente de BRL não entram nos KPIs agregados acima.
+      </p>
+
+      <!-- Collapsible Asset Editor (opened on "+ Novo Ativo" or "Editar") -->
+      <section v-if="showAssetForm" class="v2-card">
+        <div class="v2-card-head">
+          <div>
+            <h2 class="v2-card-title">{{ editingAssetId ? 'Editar ativo' : 'Novo ativo da carteira' }}</h2>
+            <p class="v2-card-sub">Busque um ticker da bolsa/cripto ou cadastre renda fixa com taxa do CDI.</p>
           </div>
-        </header>
-
-        <section class="kpi-grid investments-kpis">
-          <article class="kpi-card">
-            <p>Aportes no mês</p>
-            <strong class="warning">{{ formatCurrency(monthlyInvested) }}</strong>
-          </article>
-          <article class="kpi-card">
-            <p>Resgates no mês</p>
-            <strong class="positive">{{ formatCurrency(monthlyRedeemed) }}</strong>
-          </article>
-          <article class="kpi-card">
-            <p>Custo da carteira (BRL)</p>
-            <strong class="warning">{{ formatCurrency(totalCostBRL) }}</strong>
-          </article>
-          <article class="kpi-card">
-            <p>Valor de mercado (BRL)</p>
-            <strong class="positive">{{ formatCurrency(totalMarketBRL) }}</strong>
-          </article>
-          <article class="kpi-card">
-            <p>Resultado não realizado (BRL)</p>
-            <strong :class="totalPnLBRL >= 0 ? 'positive' : 'negative'">{{ formatCurrency(totalPnLBRL) }}</strong>
-          </article>
-          <article class="kpi-card">
-            <p>Projeção 12 meses (BRL)</p>
-            <strong class="positive">{{ formatCurrency(totalProjectedBRL) }}</strong>
-          </article>
-        </section>
-
-        <div class="info-banner" style="margin-bottom: 1rem;">
-          <p><strong><i class="fa-solid fa-circle-info"></i> Como esta tela funciona agora</strong></p>
-          <p>Lançamento rápido: você registra aporte/resgate sem sair desta tela.</p>
-          <p>Carteira por ativo: você acompanha custo, valor de mercado, P/L e variação.</p>
-          <p>Renda variável usa cotação de mercado (ticker). Renda fixa usa taxa anual opcional.</p>
-          <p>Aportes no mês mostram fluxo. Custo da carteira mostra posição/custo dos ativos (pode ser diferente do aporte bruto).</p>
+          <button class="v2-icon-btn" type="button" aria-label="Fechar formulário" @click="closeAssetEditor">
+            <AppIcon name="x" :size="16" />
+          </button>
         </div>
 
-        <section class="investment-section csv-sync-rates">
-          <header class="section-head">
-            <h3>Taxas mensais padrão para importação CSV</h3>
-            <p>Essas taxas são usadas como padrão na criação automática de ativos de renda fixa quando nenhuma regra específica estiver configurada.</p>
-          </header>
+        <form class="form-stack" @submit.prevent="handleSubmitAssetAndClose">
           <div class="row-3">
             <label>
-              Renda fixa padrão (% a.m.)
-              <input v-model="csvSyncRatesForm.fixedIncomeMonthlyRate" type="number" min="0" max="100" step="0.01" placeholder="Opcional" />
-              <small class="field-help">Equivalente: {{ formatAnnualEquivalent(csvSyncRatesForm.fixedIncomeMonthlyRate) }}</small>
+              Buscar ativo de mercado
+              <input
+                v-model="assetLookup.query"
+                type="text"
+                maxlength="60"
+                placeholder="Ex: PETR4, IVVB11, Bitcoin"
+                @keydown.enter.prevent="handleSearchAssetOptions"
+              />
             </label>
             <label>
-              Caixinha padrão (% a.m.)
-              <input v-model="csvSyncRatesForm.nubankBoxMonthlyRate" type="number" min="0" max="100" step="0.01" placeholder="Opcional" />
-              <small class="field-help">Equivalente: {{ formatAnnualEquivalent(csvSyncRatesForm.nubankBoxMonthlyRate) }}</small>
+              Ativo sugerido
+              <select v-model="assetLookup.selectedKey" @change="handleApplySelectedAssetOption">
+                <option value="">Selecione para auto-preencher</option>
+                <option v-if="assetLookup.options.length" disabled value="__group_market__">Resultados da busca</option>
+                <option v-for="opt in assetLookup.options" :key="opt.optionKey" :value="opt.optionKey">
+                  {{ opt.label }}
+                </option>
+                <option disabled value="__group_presets__">Sugestões rápidas</option>
+                <option v-for="opt in presetAssetOptions" :key="opt.optionKey" :value="opt.optionKey">
+                  {{ opt.label }}
+                </option>
+              </select>
+            </label>
+            <label class="asset-search-action">
+              Ação
+              <button class="v2-btn" type="button" :disabled="assetLookup.loading" @click="handleSearchAssetOptions">
+                <AppIcon name="search" :size="14" />
+                <span>{{ assetLookup.loading ? 'Buscando...' : 'Buscar no mercado' }}</span>
+              </button>
+            </label>
+          </div>
+
+          <div class="row-2">
+            <label>
+              Nome do ativo
+              <input v-model="assetForm.name" type="text" maxlength="80" required placeholder="Ex: RDB Caixinha Nubank, PETR4" />
             </label>
             <label>
-              Caixinha turbo (% a.m.)
-              <input v-model="csvSyncRatesForm.nubankBoxTurboMonthlyRate" type="number" min="0" max="100" step="0.01" placeholder="Opcional" />
-              <small class="field-help">Equivalente: {{ formatAnnualEquivalent(csvSyncRatesForm.nubankBoxTurboMonthlyRate) }}</small>
+              Tipo de ativo
+              <select v-model="assetForm.assetType" @change="handleAssetTypeChange">
+                <option value="renda_fixa">Renda fixa</option>
+                <option value="acao">Ação</option>
+                <option value="etf">ETF</option>
+                <option value="fii">FII</option>
+                <option value="fundo">Fundo</option>
+                <option value="cripto">Cripto</option>
+                <option value="outro">Outro</option>
+              </select>
             </label>
           </div>
-          <div class="row-actions">
-            <button class="btn ghost tiny" type="button" @click="handleSaveCsvSyncRates">
-              <i class="fa-solid fa-floppy-disk"></i>
-              Salvar taxas do CSV
-            </button>
-          </div>
-        </section>
 
-        <section class="investment-section csv-sync-rules">
-          <header class="section-head">
-            <h3>Regras de mapeamento CSV (mundo real)</h3>
-            <p>Crie regras por descrição, conta e/ou origem para mapear qualquer lançamento de investimento para o ativo correto.</p>
-          </header>
-          <form class="form-stack" @submit.prevent="handleSaveCsvInvestmentRule">
-            <div class="row-3">
-              <label>
-                Descrição contém
-                <input
-                  v-model="csvRuleForm.descriptionPattern"
-                  type="text"
-                  placeholder="Ex: aplicação rdb"
-                  maxlength="80"
-                />
-              </label>
-              <label>
-                Conta (opcional)
-                <select v-model="csvRuleForm.accountId">
-                  <option value="">Todas as contas</option>
-                  <option v-for="acc in sortedAccounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
-                </select>
-              </label>
-              <label>
-                Origem CSV (opcional)
-                <select v-model="csvRuleForm.sourceKey">
-                  <option value="">Qualquer origem</option>
-                  <option v-for="source in csvSourceOptions" :key="source.key" :value="source.key">{{ source.label }}</option>
-                </select>
-              </label>
-            </div>
-            <div class="row-3">
-              <label>
-                Nome do ativo
-                <input
-                  v-model="csvRuleForm.assetName"
-                  type="text"
-                  placeholder="Ex: Reserva de emergência Banco X"
-                  maxlength="80"
-                />
-              </label>
-              <label>
-                Categoria do ativo
-                <input
-                  v-model="csvRuleForm.assetCategory"
-                  type="text"
-                  placeholder="Ex: CDB/RDB"
-                  maxlength="50"
-                />
-              </label>
-              <label>
-                Taxa mensal do ativo (% a.m., opcional)
-                <input v-model="csvRuleForm.monthlyRate" type="number" min="0" max="100" step="0.01" placeholder="Opcional" />
-                <small class="field-help">Equivalente: {{ formatAnnualEquivalent(csvRuleForm.monthlyRate) }}</small>
-              </label>
-            </div>
-            <div class="row-actions">
-              <button class="btn ghost tiny" type="submit">
-                <i class="fa-solid fa-floppy-disk"></i>
-                {{ csvRuleForm.editingId ? 'Atualizar regra' : 'Adicionar regra' }}
-              </button>
-              <button
-                v-if="csvRuleForm.editingId"
-                class="btn ghost tiny"
-                type="button"
-                @click="handleCancelCsvRuleEdit"
-              >
-                <i class="fa-solid fa-xmark"></i>
-                Cancelar edição
-              </button>
-            </div>
-          </form>
-
-          <div v-if="csvInvestmentRules.length" class="csv-rules-list">
-            <article v-for="rule in csvInvestmentRules" :key="rule.id" class="csv-rule-card">
-              <div>
-                <p class="csv-rule-title">
-                  <strong>{{ rule.assetName }}</strong>
-                  <span class="asset-chip muted">{{ rule.descriptionPattern }}</span>
-                </p>
-                <p class="csv-rule-meta">
-                  Conta: <strong>{{ csvRuleAccountLabel(rule) }}</strong> |
-                  Origem: <strong>{{ csvRuleSourceLabel(rule) }}</strong> |
-                  Taxa: <strong>{{ rule.monthlyRate === null || rule.monthlyRate === undefined ? 'padrão' : `${Number(rule.monthlyRate).toFixed(2)}% a.m.` }}</strong>
-                  <template v-if="rule.monthlyRate !== null && rule.monthlyRate !== undefined">
-                    ({{ formatAnnualEquivalent(rule.monthlyRate) }})
-                  </template>
-                </p>
-              </div>
-              <div class="asset-actions">
-                <button class="btn ghost tiny" type="button" @click="handleEditCsvInvestmentRule(rule)">
-                  <i class="fa-solid fa-pen"></i>
-                  Editar
-                </button>
-                <button class="btn ghost tiny danger-text" type="button" @click="handleDeleteCsvInvestmentRule(rule.id)">
-                  <i class="fa-solid fa-trash"></i>
-                  Remover
-                </button>
-              </div>
-            </article>
-          </div>
-          <p v-else class="empty-state">Nenhuma regra configurada. Sem regra, o sistema usa apenas heurística automática.</p>
-        </section>
-
-        <p v-if="nonBRLAssetsCount > 0" class="empty-state" style="margin-bottom: 1rem;">
-          {{ nonBRLAssetsCount }} ativo(s) em moeda diferente de BRL não entram nos KPIs agregados.
-        </p>
-
-        <section class="investment-section">
-          <header class="section-head">
-            <h3>Lançamento rápido</h3>
-            <p>Registra o fluxo de aporte ou resgate no mês sem sair desta tela. Para alterar quantidade ou preço médio de um ativo, edite a posição na carteira abaixo.</p>
-          </header>
-          <form class="form-stack" @submit.prevent="handleSubmitQuickTransaction">
-            <div class="row-3">
-              <label>
-                Tipo
-                <select v-model="quickTxn.kind">
-                  <option value="aporte">Aporte</option>
-                  <option value="resgate">Resgate</option>
-                </select>
-              </label>
-              <label>
-                Ativo (opcional)
-                <select v-model="quickTxn.assetId">
-                  <option value="">Não vincular</option>
-                  <option v-for="asset in sortedAssets" :key="asset.id" :value="asset.id">{{ asset.name }}</option>
-                </select>
-              </label>
-              <label>
-                Valor
-                <input v-model.number="quickTxn.amount" type="number" min="0.01" step="0.01" required />
-              </label>
-            </div>
-            <div class="row-3">
-              <label>
-                Data
-                <input v-model="quickTxn.date" type="date" required />
-              </label>
-              <label>
-                Método
-                <select v-model="quickTxn.method">
-                  <option value="transferencia">Transferência</option>
-                  <option value="pix">PIX</option>
-                  <option value="debito">Débito</option>
-                  <option value="credito">Crédito</option>
-                  <option value="boleto">Boleto</option>
-                  <option value="dinheiro">Dinheiro</option>
-                  <option value="outros">Outros</option>
-                </select>
-              </label>
-              <label>
-                Conta
-                <select v-model="quickTxn.accountId">
-                  <option value="">Sem conta</option>
-                  <option v-for="acc in data.accounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
-                </select>
-              </label>
-            </div>
+          <div class="row-3">
             <label>
-              Descrição (opcional)
-              <input v-model="quickTxn.description" type="text" placeholder="Ex: Aporte mensal no ativo" maxlength="140" />
+              Categoria
+              <select v-model="assetForm.category">
+                <option v-for="category in investmentCategoryOptions" :key="category" :value="category">{{ category }}</option>
+                <option value="__custom__">Personalizada</option>
+              </select>
             </label>
-            <div class="row-actions">
-              <button class="btn primary" type="submit">
-                <i class="fa-solid fa-plus"></i>
-                Salvar lançamento
-              </button>
-            </div>
-          </form>
-        </section>
+            <label v-if="assetForm.category === '__custom__'">
+              Categoria personalizada
+              <input v-model="customCategoryValue" type="text" maxlength="50" placeholder="Ex: Bolsa internacional" />
+            </label>
+            <label>
+              Fonte de preço
+              <select v-model="assetForm.pricingSource">
+                <option value="manual">Manual</option>
+                <option value="market">Mercado (ticker)</option>
+              </select>
+            </label>
+            <label>
+              Ticker
+              <input
+                v-model="assetForm.ticker"
+                type="text"
+                maxlength="24"
+                :required="assetForm.pricingSource === 'market'"
+                placeholder="Ex: PETR4.SA, IVVB11.SA"
+              />
+            </label>
+          </div>
 
-        <section class="investment-section">
-          <header class="section-head">
-            <h3>{{ editingAssetId ? 'Editar ativo' : 'Novo ativo da carteira' }}</h3>
-            <p>Use a busca para selecionar o ativo e preencher os campos automaticamente.</p>
-          </header>
-          <form class="form-stack" @submit.prevent="handleSubmitAsset">
-            <div class="row-3">
-              <label>
-                Buscar ativo de mercado
-                <input
-                  v-model="assetLookup.query"
-                  type="text"
-                  maxlength="60"
-                  placeholder="Ex: PETR4, Apple, Bitcoin"
-                  @keydown.enter.prevent="handleSearchAssetOptions"
-                />
-              </label>
-              <label>
-                Ativo sugerido
-                <select v-model="assetLookup.selectedKey" @change="handleApplySelectedAssetOption">
-                  <option value="">Selecione para auto-preencher</option>
-                  <option v-if="assetLookup.options.length" disabled value="__group_market__">Resultados da busca</option>
-                  <option v-for="opt in assetLookup.options" :key="opt.optionKey" :value="opt.optionKey">
-                    {{ opt.label }}
-                  </option>
-                  <option disabled value="__group_presets__">Sugestões rápidas</option>
-                  <option v-for="opt in presetAssetOptions" :key="opt.optionKey" :value="opt.optionKey">
-                    {{ opt.label }}
-                  </option>
-                </select>
-              </label>
-              <label class="asset-search-action">
-                Ação
-                <button class="btn ghost" type="button" :disabled="assetLookup.loading" @click="handleSearchAssetOptions">
-                  <i class="fa-solid fa-magnifying-glass"></i>
-                  {{ assetLookup.loading ? 'Buscando...' : 'Buscar no mercado' }}
-                </button>
-              </label>
-            </div>
-            <p v-if="assetLookup.options.length" class="field-help search-row-help">
-              {{ assetLookup.options.length }} resultado(s) carregado(s). Você pode trocar a opção para alterar o preenchimento.
-            </p>
+          <div class="row-3">
+            <label>
+              Quantidade
+              <input v-model.number="assetForm.quantity" type="number" min="0" step="0.000001" required />
+            </label>
+            <label>
+              Preço médio
+              <input v-model.number="assetForm.averagePrice" type="number" min="0" step="0.0001" required />
+            </label>
+            <label>
+              Preço atual manual
+              <input
+                v-model.number="assetForm.currentPrice"
+                type="number"
+                min="0"
+                step="0.0001"
+                :disabled="assetForm.pricingSource === 'market'"
+                :placeholder="assetForm.pricingSource === 'market' ? 'Via cotação' : 'Opcional'"
+              />
+            </label>
+          </div>
 
-            <div class="row-2">
-              <label>
-                Nome do ativo
-                <input v-model="assetForm.name" type="text" maxlength="80" required placeholder="Ex: PETR4, Tesouro Selic" />
-              </label>
-              <label>
-                Tipo de ativo
-                <select v-model="assetForm.assetType" @change="handleAssetTypeChange">
-                  <option value="renda_fixa">Renda fixa</option>
-                  <option value="acao">Ação</option>
-                  <option value="etf">ETF</option>
-                  <option value="fii">FII</option>
-                  <option value="fundo">Fundo</option>
-                  <option value="cripto">Cripto</option>
-                  <option value="outro">Outro</option>
-                </select>
-              </label>
-            </div>
-            <div class="row-3">
-              <label>
-                Categoria
-                <select v-model="assetForm.category">
-                  <option v-for="category in investmentCategoryOptions" :key="category" :value="category">{{ category }}</option>
-                  <option value="__custom__">Personalizada</option>
-                </select>
-              </label>
-              <label v-if="assetForm.category === '__custom__'">
-                Categoria personalizada
-                <input v-model="customCategoryValue" type="text" maxlength="50" placeholder="Ex: Bolsa de valores internacional" />
-              </label>
-              <label>
-                Fonte de preço
-                <select v-model="assetForm.pricingSource">
-                  <option value="manual">Manual</option>
-                  <option value="market">Mercado (ticker)</option>
-                </select>
-              </label>
-              <label>
-                Ticker
-                <input
-                  v-model="assetForm.ticker"
-                  type="text"
-                  maxlength="24"
-                  :required="assetForm.pricingSource === 'market'"
-                  placeholder="Ex: PETR4, PETR4.SA, AAPL"
-                />
-              </label>
-            </div>
-            <div class="row-3">
-              <label>
-                Quantidade
-                <input v-model.number="assetForm.quantity" type="number" min="0" step="0.000001" required />
-              </label>
-              <label>
-                Preço médio
-                <input v-model.number="assetForm.averagePrice" type="number" min="0" step="0.0001" required />
-              </label>
-              <label>
-                Preço atual manual
-                <input
-                  v-model.number="assetForm.currentPrice"
-                  type="number"
-                  min="0"
-                  step="0.0001"
-                  :disabled="assetForm.pricingSource === 'market'"
-                  :placeholder="assetForm.pricingSource === 'market' ? 'Via cotação' : 'Opcional'"
-                />
-              </label>
-            </div>
-            <div class="row-3">
-              <label>
-                Taxa anual estimada (%)
+          <div class="row-3">
+            <label>
+              Taxa anual estimada (%)
+              <div style="display:flex;gap:0.4rem">
                 <input
                   v-model.number="assetForm.annualYieldRate"
                   type="number"
@@ -385,117 +214,321 @@
                   max="500"
                   step="0.01"
                   placeholder="Opcional"
+                  style="flex:1"
                 />
-              </label>
-              <label>
-                Perfil de cenário
-                <select v-model="assetForm.expectedProfile">
-                  <option value="conservador">Conservador</option>
-                  <option value="base">Base</option>
-                  <option value="agressivo">Agressivo</option>
-                </select>
-              </label>
-              <label>
-                Moeda
-                <select v-model="assetForm.currency">
-                  <option value="BRL">BRL</option>
-                  <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
-                </select>
-              </label>
-            </div>
-            <label>
-              Observações
-              <input v-model="assetForm.notes" type="text" maxlength="160" placeholder="Opcional" />
-            </label>
-            <div class="row-actions">
-              <button class="btn primary" type="submit">
-                {{ editingAssetId ? 'Atualizar ativo' : 'Criar ativo' }}
-              </button>
-              <button v-if="editingAssetId" class="btn ghost" type="button" @click="resetAssetForm">Cancelar</button>
-            </div>
-          </form>
-        </section>
-
-        <section class="investment-section">
-          <header class="section-head">
-            <h3>Posição por ativo</h3>
-            <p>Carteira real por ativo, com P/L e variação quando houver ticker.</p>
-          </header>
-
-          <p v-if="!sortedAssets.length" class="empty-state">
-            Nenhum ativo cadastrado. Crie um ativo acima para acompanhar a carteira.
-          </p>
-
-          <div v-else class="assets-grid">
-            <article v-for="asset in sortedAssets" :key="asset.id" class="item-card asset-card">
-              <header class="asset-head">
-                <div>
-                  <h4>{{ asset.name }}</h4>
-                  <p class="asset-meta">
-                    <span class="asset-chip">{{ assetTypeLabel(asset.assetType) }}</span>
-                    <span class="asset-chip muted">{{ pricingSourceLabel(asset.pricingSource) }}</span>
-                    <span v-if="asset.ticker" class="asset-chip ticker">{{ asset.ticker }}</span>
-                  </p>
-                </div>
-                <div class="asset-actions">
-                  <button
-                    v-if="asset.pricingSource === 'market' && asset.ticker"
-                    class="mini-btn"
-                    type="button"
-                    :disabled="refreshingQuotes[asset.id] === true"
-                    @click="handleRefreshQuote(asset)"
-                  >
-                    <i class="fa-solid fa-arrows-rotate"></i>
-                    {{ refreshingQuotes[asset.id] ? 'Atualizando' : 'Cotação' }}
-                  </button>
-                  <button class="mini-btn" type="button" @click="handleEditAsset(asset)">Editar</button>
-                  <button class="mini-btn" type="button" @click="handleDeleteAsset(asset)">Excluir</button>
-                </div>
-              </header>
-
-              <div class="asset-metrics">
-                <div>
-                  <span>Custo</span>
-                  <strong>{{ formatByCurrency(asset.costBasis, asset.currency) }}</strong>
-                </div>
-                <div>
-                  <span>Mercado</span>
-                  <strong>{{ formatByCurrency(asset.marketValue, asset.currency) }}</strong>
-                </div>
-                <div>
-                  <span>P/L</span>
-                  <strong :class="asset.pnl >= 0 ? 'positive' : 'negative'">{{ formatByCurrency(asset.pnl, asset.currency) }}</strong>
-                </div>
-                <div>
-                  <span>Proj. 12m</span>
-                  <strong class="positive">{{ formatByCurrency(asset.projected12m, asset.currency) }}</strong>
-                </div>
-              </div>
-
-              <p class="asset-details">
-                Qtd: {{ formatQuantity(asset.quantityForCalc) }}
-                · Preço médio: {{ formatByCurrency(asset.averagePrice, asset.currency) }}
-                · Preço atual: {{ formatByCurrency(asset.unitPrice, asset.currency) }}
-              </p>
-              <p class="asset-details">
-                Cenário: {{ profileLabel(asset.expectedProfile) }}
-                · Taxa anual aplicada: {{ asset.appliedAnnualRate.toFixed(2) }}%
-              </p>
-              <p v-if="asset.lastQuoteAt" class="asset-details quote-line">
-                Última cotação: {{ formatDateTime(asset.lastQuoteAt) }}
-                <span
-                  v-if="asset.lastQuoteChange !== null && asset.lastQuoteChange !== undefined"
-                  :class="asset.lastQuoteChange >= 0 ? 'positive' : 'negative'"
+                <button
+                  v-if="marketRates"
+                  class="v2-btn sm"
+                  type="button"
+                  title="Preencher com CDI anual oficial do BCB"
+                  @click="assetForm.annualYieldRate = marketRates.cdiAnnual"
                 >
-                  · {{ asset.lastQuoteChange >= 0 ? '+' : '' }}{{ asset.lastQuoteChange.toFixed(2) }}%
-                </span>
-              </p>
-            </article>
+                  100% CDI
+                </button>
+              </div>
+            </label>
+            <label>
+              Perfil de cenário
+              <select v-model="assetForm.expectedProfile">
+                <option value="conservador">Conservador</option>
+                <option value="base">Base</option>
+                <option value="agressivo">Agressivo</option>
+              </select>
+            </label>
+            <label>
+              Moeda
+              <select v-model="assetForm.currency">
+                <option value="BRL">BRL</option>
+                <option value="USD">USD</option>
+                <option value="EUR">EUR</option>
+              </select>
+            </label>
           </div>
-        </section>
-      </article>
-    </section>
+
+          <label>
+            Observações
+            <input v-model="assetForm.notes" type="text" maxlength="160" placeholder="Opcional" />
+          </label>
+
+          <div class="row-actions">
+            <button class="v2-btn primary" type="submit">
+              <AppIcon name="check" :size="15" />
+              <span>{{ editingAssetId ? 'Atualizar ativo' : 'Salvar ativo' }}</span>
+            </button>
+            <button class="v2-btn" type="button" @click="closeAssetEditor">Cancelar</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Seus Ativos (Clean List) -->
+      <section class="v2-card">
+        <div class="v2-card-head">
+          <div>
+            <h2 class="v2-card-title">Seus Ativos</h2>
+            <p class="v2-card-sub">Posição atual, custo médio, resultado e projeção de 12 meses</p>
+          </div>
+        </div>
+
+        <div v-if="!sortedAssets.length" class="v2-empty-inv">
+          <AppIcon name="trend" :size="28" style="color:var(--v2-text-3)" />
+          <h3>Nenhum ativo cadastrado na carteira</h3>
+          <p>Cadastre ações, ETFs, FIIs ou Caixinhas/Renda Fixa para acompanhar seu patrimônio.</p>
+          <button class="v2-btn primary sm" type="button" @click="openAssetEditor()">
+            <AppIcon name="plus" :size="14" />
+            <span>Adicionar primeiro ativo</span>
+          </button>
+        </div>
+
+        <div v-else class="v2-assets-list">
+          <article v-for="asset in sortedAssets" :key="asset.id" class="v2-asset-row">
+            <div class="v2-asset-main">
+              <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+                <strong class="v2-asset-name">{{ asset.name }}</strong>
+                <span class="v2-badge">{{ assetTypeLabel(asset.assetType) }}</span>
+                <span v-if="asset.ticker" class="v2-badge primary">{{ asset.ticker }}</span>
+              </div>
+              <p class="v2-asset-sub">
+                {{ pricingSourceLabel(asset.pricingSource) }} • Qtd: {{ formatQuantity(asset.quantityForCalc) }} •
+                PM: {{ formatByCurrency(asset.averagePrice, asset.currency) }} •
+                Taxa: {{ asset.appliedAnnualRate.toFixed(2) }}% a.a.
+                <template v-if="asset.lastQuoteAt"> • Atualizado {{ formatDateTime(asset.lastQuoteAt) }}</template>
+              </p>
+            </div>
+
+            <div class="v2-asset-nums">
+              <div class="v2-mono" style="text-align:right">
+                <strong style="display:block;font-size:0.98rem;color:var(--v2-text)">{{ formatByCurrency(asset.marketValue, asset.currency) }}</strong>
+                <span style="font-size:0.75rem;color:var(--v2-text-3)">Custo {{ formatByCurrency(asset.costBasis, asset.currency) }}</span>
+              </div>
+              <span class="v2-badge" :class="asset.pnl >= 0 ? 'green' : 'red'">
+                {{ asset.pnl >= 0 ? '+' : '' }}{{ formatByCurrency(asset.pnl, asset.currency) }}
+              </span>
+              <div style="display:flex;gap:0.3rem">
+                <button
+                  v-if="asset.pricingSource === 'market' && asset.ticker"
+                  class="v2-icon-btn"
+                  type="button"
+                  title="Atualizar cotação"
+                  :disabled="refreshingQuotes[asset.id] === true"
+                  @click="handleRefreshQuote(asset)"
+                >
+                  <AppIcon name="refresh" :size="14" />
+                </button>
+                <button class="v2-btn sm" type="button" @click="openAssetEditor(asset)">Editar</button>
+                <button class="v2-icon-btn" type="button" title="Excluir ativo" @click="handleDeleteAsset(asset)">
+                  <AppIcon name="trash" :size="14" />
+                </button>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+    </template>
+
+    <!-- TAB 2: APORTES E RESGATES -->
+    <template v-else-if="activeInvTab === 'fluxo'">
+      <section class="v2-kpi-grid">
+        <article class="v2-kpi-card">
+          <span class="v2-kpi-label">Aportes no Mês</span>
+          <strong class="v2-kpi-val v2-tone-primary">{{ formatCurrency(monthlyInvested) }}</strong>
+        </article>
+        <article class="v2-kpi-card">
+          <span class="v2-kpi-label">Resgates no Mês</span>
+          <strong class="v2-kpi-val v2-tone-green">{{ formatCurrency(monthlyRedeemed) }}</strong>
+        </article>
+        <article class="v2-kpi-card">
+          <span class="v2-kpi-label">Fluxo Líquido Aplicado</span>
+          <strong class="v2-kpi-val">{{ formatCurrency(monthlyInvested - monthlyRedeemed) }}</strong>
+        </article>
+      </section>
+
+      <section class="v2-card">
+        <div class="v2-card-head">
+          <div>
+            <h2 class="v2-card-title">Registrar Aporte ou Resgate</h2>
+            <p class="v2-card-sub">Registra o fluxo financeiro do mês sem sair da tela de investimentos.</p>
+          </div>
+        </div>
+        <form class="form-stack" @submit.prevent="handleSubmitQuickTransaction">
+          <div class="row-3">
+            <label>
+              Tipo
+              <select v-model="quickTxn.kind">
+                <option value="aporte">Aporte</option>
+                <option value="resgate">Resgate</option>
+              </select>
+            </label>
+            <label>
+              Ativo (opcional)
+              <select v-model="quickTxn.assetId">
+                <option value="">Não vincular</option>
+                <option v-for="asset in sortedAssets" :key="asset.id" :value="asset.id">{{ asset.name }}</option>
+              </select>
+            </label>
+            <label>
+              Valor (R$)
+              <input v-model.number="quickTxn.amount" type="number" min="0.01" step="0.01" required />
+            </label>
+          </div>
+          <div class="row-3">
+            <label>
+              Data
+              <input v-model="quickTxn.date" type="date" required />
+            </label>
+            <label>
+              Método
+              <select v-model="quickTxn.method">
+                <option value="transferencia">Transferência</option>
+                <option value="pix">PIX</option>
+                <option value="debito">Débito</option>
+                <option value="credito">Crédito</option>
+                <option value="boleto">Boleto</option>
+                <option value="dinheiro">Dinheiro</option>
+                <option value="outros">Outros</option>
+              </select>
+            </label>
+            <label>
+              Conta
+              <select v-model="quickTxn.accountId">
+                <option value="">Sem conta</option>
+                <option v-for="acc in data.accounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            Descrição (opcional)
+            <input v-model="quickTxn.description" type="text" placeholder="Ex: Aporte mensal Caixinha Nubank" maxlength="140" />
+          </label>
+          <div class="row-actions">
+            <button class="v2-btn primary" type="submit">
+              <AppIcon name="plus" :size="15" />
+              <span>Salvar lançamento</span>
+            </button>
+          </div>
+        </form>
+      </section>
+    </template>
+
+    <!-- TAB 3: AUTOMAÇÃO CSV (AVANÇADO) -->
+    <template v-else>
+      <section class="v2-card">
+        <div class="v2-card-head">
+          <div>
+            <h2 class="v2-card-title">Taxas Padrão para Importação CSV</h2>
+            <p class="v2-card-sub">Usadas automaticamente ao detectar CDBs e Caixinhas em extratos importados.</p>
+          </div>
+          <div style="display:flex;gap:0.45rem;flex-wrap:wrap">
+            <button v-if="marketRates" class="v2-btn soft-primary sm" type="button" @click="applyBcbToCsvRates">
+              <AppIcon name="bank" :size="14" />
+              <span>Preencher com CDI Oficial (BCB)</span>
+            </button>
+            <button class="v2-btn sm" type="button" :disabled="syncingAssetsFromCsv" @click="handleSyncAssetsFromCsv">
+              <AppIcon name="sparkles" :size="14" />
+              <span>{{ syncingAssetsFromCsv ? 'Sincronizando...' : 'Sincronizar ativos do CSV' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="row-3">
+          <label>
+            Renda fixa padrão (% a.m.)
+            <input v-model="csvSyncRatesForm.fixedIncomeMonthlyRate" type="number" min="0" max="100" step="0.01" placeholder="Opcional" />
+            <small class="field-help">Equivalente: {{ formatAnnualEquivalent(csvSyncRatesForm.fixedIncomeMonthlyRate) }}</small>
+          </label>
+          <label>
+            Caixinha padrão (% a.m.)
+            <input v-model="csvSyncRatesForm.nubankBoxMonthlyRate" type="number" min="0" max="100" step="0.01" placeholder="Opcional" />
+            <small class="field-help">Equivalente: {{ formatAnnualEquivalent(csvSyncRatesForm.nubankBoxMonthlyRate) }}</small>
+          </label>
+          <label>
+            Caixinha turbo (% a.m.)
+            <input v-model="csvSyncRatesForm.nubankBoxTurboMonthlyRate" type="number" min="0" max="100" step="0.01" placeholder="Opcional" />
+            <small class="field-help">Equivalente: {{ formatAnnualEquivalent(csvSyncRatesForm.nubankBoxTurboMonthlyRate) }}</small>
+          </label>
+        </div>
+        <div class="row-actions" style="margin-top:0.85rem">
+          <button class="v2-btn primary sm" type="button" @click="handleSaveCsvSyncRates">
+            <AppIcon name="check" :size="14" />
+            <span>Salvar taxas do CSV</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="v2-card">
+        <div class="v2-card-head">
+          <div>
+            <h2 class="v2-card-title">Regras de Mapeamento CSV</h2>
+            <p class="v2-card-sub">Vincule descrições de extrato bancário diretamente aos ativos da sua carteira.</p>
+          </div>
+        </div>
+
+        <form class="form-stack" @submit.prevent="handleSaveCsvInvestmentRule">
+          <div class="row-3">
+            <label>
+              Descrição contém
+              <input v-model="csvRuleForm.descriptionPattern" type="text" placeholder="Ex: aplicação rdb" maxlength="80" />
+            </label>
+            <label>
+              Conta (opcional)
+              <select v-model="csvRuleForm.accountId">
+                <option value="">Todas as contas</option>
+                <option v-for="acc in sortedAccounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
+              </select>
+            </label>
+            <label>
+              Origem CSV (opcional)
+              <select v-model="csvRuleForm.sourceKey">
+                <option value="">Qualquer origem</option>
+                <option v-for="source in csvSourceOptions" :key="source.key" :value="source.key">{{ source.label }}</option>
+              </select>
+            </label>
+          </div>
+          <div class="row-3">
+            <label>
+              Nome do ativo
+              <input v-model="csvRuleForm.assetName" type="text" placeholder="Ex: Reserva de emergência" maxlength="80" />
+            </label>
+            <label>
+              Categoria do ativo
+              <input v-model="csvRuleForm.assetCategory" type="text" placeholder="Ex: CDB/RDB" maxlength="50" />
+            </label>
+            <label>
+              Taxa mensal (% a.m., opcional)
+              <input v-model="csvRuleForm.monthlyRate" type="number" min="0" max="100" step="0.01" placeholder="Opcional" />
+              <small class="field-help">Equivalente: {{ formatAnnualEquivalent(csvRuleForm.monthlyRate) }}</small>
+            </label>
+          </div>
+          <div class="row-actions">
+            <button class="v2-btn primary sm" type="submit">
+              <AppIcon name="check" :size="14" />
+              <span>{{ csvRuleForm.editingId ? 'Atualizar regra' : 'Adicionar regra' }}</span>
+            </button>
+            <button v-if="csvRuleForm.editingId" class="v2-btn sm" type="button" @click="handleCancelCsvRuleEdit">Cancelar</button>
+          </div>
+        </form>
+
+        <div v-if="csvInvestmentRules.length" class="csv-rules-list" style="margin-top:1rem">
+          <article v-for="rule in csvInvestmentRules" :key="rule.id" class="csv-rule-card">
+            <div>
+              <p class="csv-rule-title">
+                <strong>{{ rule.assetName }}</strong>
+                <span class="v2-badge">{{ rule.descriptionPattern }}</span>
+              </p>
+              <p class="csv-rule-meta">
+                Conta: <strong>{{ csvRuleAccountLabel(rule) }}</strong> •
+                Origem: <strong>{{ csvRuleSourceLabel(rule) }}</strong> •
+                Taxa: <strong>{{ rule.monthlyRate === null || rule.monthlyRate === undefined ? 'padrão' : `${Number(rule.monthlyRate).toFixed(2)}% a.m.` }}</strong>
+              </p>
+            </div>
+            <div style="display:flex;gap:0.35rem">
+              <button class="v2-btn sm" type="button" @click="handleEditCsvInvestmentRule(rule)">Editar</button>
+              <button class="v2-btn danger sm" type="button" @click="handleDeleteCsvInvestmentRule(rule.id)">Remover</button>
+            </div>
+          </article>
+        </div>
+        <p v-else class="empty-state" style="margin-top:0.85rem">Nenhuma regra configurada ainda.</p>
+      </section>
+    </template>
   </div>
 </template>
 
@@ -503,11 +536,44 @@
 import { computed, inject, onMounted, reactive, ref, watch } from 'vue'
 import { useDataStore } from '../stores/data.js'
 import { useAppStore } from '../stores/app.js'
+import AppIcon from '../components/AppIcon.vue'
 import { classifyInvestmentReceiptKind, formatCurrency, normalizeString } from '../helpers.js'
 
 const data = useDataStore()
 const app = useAppStore()
 const confirm = inject('confirm', async () => true)
+
+const activeInvTab = ref('carteira')
+const showAssetForm = ref(false)
+const marketRates = computed(() => data.marketRates)
+
+function openAssetEditor(asset = null) {
+  activeInvTab.value = 'carteira'
+  if (asset) {
+    handleEditAsset(asset)
+  } else {
+    resetAssetForm()
+  }
+  showAssetForm.value = true
+}
+
+function closeAssetEditor() {
+  showAssetForm.value = false
+  resetAssetForm()
+}
+
+async function handleSubmitAssetAndClose() {
+  await handleSubmitAsset()
+  showAssetForm.value = false
+}
+
+function applyBcbToCsvRates() {
+  if (!marketRates.value) return
+  csvSyncRatesForm.fixedIncomeMonthlyRate = String(marketRates.value.caixinha100CdiNetMonthly)
+  csvSyncRatesForm.nubankBoxMonthlyRate = String(marketRates.value.caixinha100CdiNetMonthly)
+  csvSyncRatesForm.nubankBoxTurboMonthlyRate = String(marketRates.value.caixinha115CdiMonthly)
+  app.showMessage('Taxas preenchidas com o CDI oficial do Banco Central. Clique em Salvar para confirmar.', 'info')
+}
 
 const ASSET_TYPE_LABELS = {
   renda_fixa: 'Renda fixa',
@@ -1343,6 +1409,7 @@ onMounted(() => {
   loadCsvSyncRatesForm()
   loadCsvInvestmentRules()
   autoRefreshQuotesOnOpen()
+  data.fetchMarketRates(false)
 })
 
 watch(() => Number(assetForm.value.quantity || 0), (qty) => {
@@ -1355,6 +1422,51 @@ watch(() => Number(assetForm.value.quantity || 0), (qty) => {
 </script>
 
 <style scoped>
+.v2-inv-page { display: flex; flex-direction: column; gap: 1.15rem; }
+.v2-inv-bar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
+.v2-inv-bcb {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 1rem;
+}
+.v2-inv-bcb-items {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--v2-text-2);
+}
+.v2-assets-list { display: flex; flex-direction: column; gap: 0.65rem; }
+.v2-asset-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  background: var(--v2-surface-2);
+  border: 1px solid var(--v2-border);
+  flex-wrap: wrap;
+}
+.v2-asset-main { min-width: 220px; flex: 1; }
+.v2-asset-name { font-size: 0.95rem; font-weight: 800; color: var(--v2-text); }
+.v2-asset-sub { margin: 0.25rem 0 0; font-size: 0.77rem; color: var(--v2-text-3); }
+.v2-asset-nums { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.v2-empty-inv {
+  text-align: center;
+  padding: 2rem 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+}
+.v2-empty-inv h3 { margin: 0; font-size: 0.98rem; color: var(--v2-text); }
+.v2-empty-inv p { margin: 0 0 0.5rem; font-size: 0.84rem; color: var(--v2-text-3); max-width: 420px; }
+
 .investments-kpis {
   margin-bottom: 1rem;
 }

@@ -8,12 +8,14 @@ export const useAppStore = defineStore('app', () => {
     `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
   )
 
-  // Theme
-  const theme = ref(localStorage.getItem('gf_theme') || 'dark')
+  // Theme (default Light Editorial, toggleable to Dark Obsidian)
+  const theme = ref(localStorage.getItem('gf_theme') || 'light')
   const neutralizeInternalTransfersInKpis = ref(localStorage.getItem('gf_kpi_neutralize_internal_transfers') === '1')
 
-  // Sidebar collapsed (mobile)
+  // Sidebar collapsed (mobile) & global new-transaction drawer trigger
   const sidebarOpen = ref(false)
+  const newTransactionSignal = ref(0)
+  const pendingNewTransaction = ref(false)
 
   // Global message
   const message = ref('')
@@ -42,11 +44,27 @@ export const useAppStore = defineStore('app', () => {
     currentMonth.value = value
   }
 
+  function setTheme(mode) {
+    const next = mode === 'dark' ? 'dark' : 'light'
+    theme.value = next
+    localStorage.setItem('gf_theme', next)
+    document.documentElement.setAttribute('data-theme', next)
+    document.body.setAttribute('data-theme', next)
+  }
+
   function toggleTheme() {
-    theme.value = theme.value === 'dark' ? 'light' : 'dark'
-    localStorage.setItem('gf_theme', theme.value)
-    document.documentElement.setAttribute('data-theme', theme.value)
-    document.body.setAttribute('data-theme', theme.value)
+    setTheme(theme.value === 'dark' ? 'light' : 'dark')
+  }
+
+  function requestNewTransaction() {
+    pendingNewTransaction.value = true
+    newTransactionSignal.value += 1
+  }
+
+  function consumeNewTransaction() {
+    if (!pendingNewTransaction.value) return false
+    pendingNewTransaction.value = false
+    return true
   }
 
   function setNeutralizeInternalTransfersInKpis(enabled) {
@@ -76,10 +94,11 @@ export const useAppStore = defineStore('app', () => {
 
   return {
     currentMonth, theme, sidebarOpen, neutralizeInternalTransfersInKpis,
-    message, messageType, monthLabel,
+    message, messageType, monthLabel, newTransactionSignal, pendingNewTransaction,
     prevMonth, nextMonth, setMonth,
     setNeutralizeInternalTransfersInKpis,
-    toggleTheme, toggleSidebar, closeSidebar,
+    setTheme, toggleTheme, toggleSidebar, closeSidebar,
+    requestNewTransaction, consumeNewTransaction,
     showMessage,
   }
 })

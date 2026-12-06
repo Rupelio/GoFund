@@ -7,7 +7,7 @@
 export const CURRENCY = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
 
 export const METHOD_LABELS = {
-  pix: 'Pix', debito: 'Débito', credito: 'Crédito',
+  pix: 'PIX', debito: 'Débito', credito: 'Crédito',
   boleto: 'Boleto', transferencia: 'Transferência',
   dinheiro: 'Dinheiro', cheque: 'Cheque',
 }
@@ -172,9 +172,25 @@ export function fromCents(cents) {
   return round2((Number(cents) || 0) / 100)
 }
 
+const PRESERVED_ACRONYMS = {
+  cdb: 'CDB', rdb: 'RDB', cdi: 'CDI', etf: 'ETF', etfs: 'ETFs',
+  fii: 'FII', fiis: 'FIIs', pix: 'PIX', lci: 'LCI', lca: 'LCA',
+  cri: 'CRI', cra: 'CRA', ipca: 'IPCA', selic: 'Selic', bdr: 'BDR',
+  'cdb/rdb': 'CDB/RDB', 'lci/lca': 'LCI/LCA', 'cri/cra': 'CRI/CRA',
+  '(fiis)': '(FIIs)',
+}
+
 export function normalizeCategory(v) {
   const n = normalizeString(v)
-  return n ? n.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ') : ''
+  if (!n) return ''
+  return n.split(' ').map(w => {
+    const low = w.toLowerCase()
+    if (PRESERVED_ACRONYMS[low]) return PRESERVED_ACRONYMS[low]
+    if (w.includes('/')) {
+      return w.split('/').map(p => PRESERVED_ACRONYMS[p.toLowerCase()] || (p.charAt(0).toUpperCase() + p.slice(1).toLowerCase())).join('/')
+    }
+    return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()
+  }).join(' ')
 }
 
 export function getMethodLabel(m) { return METHOD_LABELS[m] || m }
@@ -558,7 +574,7 @@ export function getMonthlySummaryMap(allTransactions, selectedMonth, options = {
     expanded.forEach(t => {
       if (!isCashAffectingTransaction(t, options)) return
       const c = map.get(m) || { income: 0, expense: 0, investment: 0 }
-      if (t.type === 'receita') c.income += t.amount
+      if (t.type === 'receita' && !isInitialBalanceTransaction(t)) c.income += t.amount
       else if (t.type === 'despesa') c.expense += t.amount
       else if (t.type === 'investimento') c.investment += t.amount
       map.set(m, c)

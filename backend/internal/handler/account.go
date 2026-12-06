@@ -142,6 +142,11 @@ func (h *AccountHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), h.queryTimeout)
 	defer cancel()
 
+	// Remove synthetic initial-balance transaction linked to this account before deleting it
+	if syncErr := h.syncInitialBalanceTransaction(ctx, user.ID, id, 0); syncErr != nil {
+		slog.Warn("deleteAccount: cleanup initial balance transaction failed", "error", syncErr, "accountID", id)
+	}
+
 	err := h.accounts.Delete(ctx, id, user.ID)
 	if errors.Is(err, domain.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "account not found")
