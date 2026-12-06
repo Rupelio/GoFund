@@ -948,10 +948,15 @@ onUnmounted(() => {
 .ai-fab.is-open {
   width: 52px;
   padding: 0;
-  background: var(--surface-alt, #182032);
-  color: var(--text, #fff);
-  border-color: var(--border, rgba(255, 255, 255, 0.15));
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  background: var(--surface, #182032);
+  color: var(--text, #f8fafc);
+  border: 1.5px solid var(--border, rgba(148, 163, 184, 0.35));
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22);
+}
+
+.ai-fab.is-open i {
+  color: var(--text, #f8fafc);
+  font-size: 1.1rem;
 }
 
 .ai-drawer {

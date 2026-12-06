@@ -21,8 +21,11 @@ async function handleRegister() {
   <main class="auth-shell">
     <section class="auth-card">
       <header class="auth-header">
-        <p class="brand">GOFUND</p>
-        <h1>Gestão Financeira Profissional</h1>
+        <div style="display:flex;align-items:center;justify-content:center;gap:0.6rem;margin-bottom:0.35rem">
+          <img src="/logo-mark.png" alt="GoFund" width="36" height="36" style="width:36px;height:36px;object-fit:contain" />
+          <p class="brand" style="margin:0">GOFUND</p>
+        </div>
+        <h1>Gestão Financeira Inteligente</h1>
         <p class="auth-subtitle">Entre com sua conta ou crie um novo acesso.</p>
       </header>
       <div class="auth-tabs">

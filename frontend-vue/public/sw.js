@@ -1,9 +1,12 @@
-const CACHE_NAME = "gofund-pwa-v19";
+const CACHE_NAME = "gofund-pwa-v20";
 const ASSETS = [
   "/",
   "/index.html",
   "/manifest.json",
-  "/favicon.svg",
+  "/favicon-64.png",
+  "/favicon.ico",
+  "/logo-mark.png",
+  "/apple-touch-icon.png",
   "/pwa-192x192.png",
   "/pwa-512x512.png"
 ];

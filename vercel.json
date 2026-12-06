@@ -17,7 +17,7 @@
             "destination": "/legacy/:path*"
         },
         {
-            "source": "/((?!assets/|legacy/|favicon|manifest\\.json|sw\\.js|pwa-.*\\.png).*)",
+            "source": "/((?!assets/|legacy/|.*\\.(?:png|jpg|jpeg|svg|ico|json|js|css|webp|woff2?)$).*)",
             "destination": "/index.html"
         }
     ],

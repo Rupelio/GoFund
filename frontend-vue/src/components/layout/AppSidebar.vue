@@ -36,7 +36,7 @@ function logout() {
 
 <template>
   <aside class="sidebar" :class="{ 'is-open': app.sidebarOpen }">
-    <div class="logo-block"><svg class="logo-hex" width="28" height="32" viewBox="0 0 28 32"><defs><linearGradient id="hxg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#9e8bff"/><stop offset="100%" stop-color="#5e7fff"/></linearGradient></defs><polygon points="14,0 27,8 27,24 14,32 1,24 1,8" fill="url(#hxg)"/></svg><p>GOFUND</p></div>
+    <div class="logo-block"><img src="/logo-mark.png" alt="GoFund" width="32" height="32" style="width:32px;height:32px;object-fit:contain;flex-shrink:0" /><p>GOFUND</p></div>
     <nav class="sidebar-nav">
       <!-- Dashboard -->
       <a href="#" :class="{ 'is-active': currentPage === 'dashboard' }" @click.prevent="navigate('dashboard')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Dashboard</a>
