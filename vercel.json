@@ -17,11 +17,29 @@
             "destination": "/legacy/:path*"
         },
         {
-            "source": "/((?!assets/|legacy/|.*\\.(?:png|jpg|jpeg|svg|ico|json|js|css|webp|woff2?)$).*)",
+            "source": "/((?!assets/|legacy/|ota/|\\.well-known/|.*\\.(?:png|jpg|jpeg|svg|ico|json|js|css|webp|woff2?|zip|txt|xml)$).*)",
             "destination": "/index.html"
         }
     ],
     "headers": [
+        {
+            "source": "/ota/version.json",
+            "headers": [
+                {
+                    "key": "Cache-Control",
+                    "value": "no-store, no-cache, must-revalidate"
+                }
+            ]
+        },
+        {
+            "source": "/.well-known/apple-app-site-association",
+            "headers": [
+                {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                }
+            ]
+        },
         {
             "source": "/(.*)",
             "headers": [
