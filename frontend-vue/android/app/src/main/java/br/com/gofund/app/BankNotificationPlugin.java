@@ -1,9 +1,12 @@
 package br.com.gofund.app;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.provider.Settings;
+import android.service.notification.NotificationListenerService;
 
 import androidx.core.app.NotificationManagerCompat;
 
@@ -21,14 +24,27 @@ import java.util.Set;
 @CapacitorPlugin(name = "BankNotificationBridge")
 public class BankNotificationPlugin extends Plugin {
 
+    private boolean isAccessGranted(Context ctx) {
+        Set<String> enabled = NotificationManagerCompat.getEnabledListenerPackages(ctx);
+        return enabled != null && enabled.contains(ctx.getPackageName());
+    }
+
+    private void tryRequestRebind(Context ctx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isAccessGranted(ctx)) {
+            try {
+                NotificationListenerService.requestRebind(
+                    new ComponentName(ctx, BankNotificationListener.class)
+                );
+            } catch (Exception ignored) {
+                // Ignore if system refuses rebind right now
+            }
+        }
+    }
+
     @PluginMethod
     public void isPermissionGranted(PluginCall call) {
-        Context ctx = getContext();
-        Set<String> enabled = NotificationManagerCompat.getEnabledListenerPackages(ctx);
-        boolean granted = enabled != null && enabled.contains(ctx.getPackageName());
-
         JSObject res = new JSObject();
-        res.put("granted", granted);
+        res.put("granted", isAccessGranted(getContext()));
         call.resolve(res);
     }
 
@@ -38,6 +54,39 @@ public class BankNotificationPlugin extends Plugin {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         getContext().startActivity(intent);
         call.resolve();
+    }
+
+    @PluginMethod
+    public void requestRebind(PluginCall call) {
+        tryRequestRebind(getContext());
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        res.put("granted", isAccessGranted(getContext()));
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void getDiagnostics(PluginCall call) {
+        Context ctx = getContext();
+        SharedPreferences prefs = ctx.getSharedPreferences(
+            BankNotificationListener.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        Set<String> pkgs = prefs.getStringSet(BankNotificationListener.KEY_PACKAGES, null);
+        String token = prefs.getString(BankNotificationListener.KEY_TOKEN, "");
+
+        JSObject res = new JSObject();
+        res.put("granted", isAccessGranted(ctx));
+        res.put("connected", prefs.getBoolean(BankNotificationListener.KEY_CONNECTED, false));
+        res.put("captureEnabled", prefs.getBoolean(BankNotificationListener.KEY_ENABLED, false));
+        res.put("hasToken", token != null && !token.trim().isEmpty());
+        res.put("packageCount", pkgs != null ? pkgs.size() : 0);
+        res.put("eventsSeen", prefs.getInt(BankNotificationListener.KEY_EVENTS_SEEN, 0));
+        res.put("lastPkg", prefs.getString(BankNotificationListener.KEY_LAST_PKG, ""));
+        res.put("lastStatus", prefs.getString(BankNotificationListener.KEY_LAST_STATUS, ""));
+        res.put("lastTime", prefs.getString(BankNotificationListener.KEY_LAST_TIME, ""));
+        res.put("lastPreview", prefs.getString(BankNotificationListener.KEY_LAST_PREVIEW, ""));
+        call.resolve(res);
     }
 
     @PluginMethod
@@ -62,7 +111,8 @@ public class BankNotificationPlugin extends Plugin {
             }
         }
 
-        SharedPreferences prefs = getContext().getSharedPreferences(
+        Context ctx = getContext();
+        SharedPreferences prefs = ctx.getSharedPreferences(
             BankNotificationListener.PREFS_NAME,
             Context.MODE_PRIVATE
         );
@@ -72,6 +122,10 @@ public class BankNotificationPlugin extends Plugin {
             .putBoolean(BankNotificationListener.KEY_ENABLED, captureEnabled)
             .putStringSet(BankNotificationListener.KEY_PACKAGES, packageSet)
             .apply();
+
+        if (captureEnabled && token != null && !token.trim().isEmpty()) {
+            tryRequestRebind(ctx);
+        }
 
         JSObject res = new JSObject();
         res.put("ok", true);

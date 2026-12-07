@@ -53,6 +53,61 @@ func TestParseBrazilianBankNotifications(t *testing.T) {
 			wantCat:  "Outros",
 		},
 		{
+			name:     "Nubank real transfer received",
+			source:   "com.nu.production",
+			title:    "Transferência recebida",
+			body:     "Você recebeu uma transferência de R$ 1.300,00 de AUDITOP AUDITORES INDEPENDENTES.",
+			wantBank: "Nubank",
+			wantAmt:  1300.00,
+			wantType: "receita",
+			wantMeth: "outros",
+			wantCat:  "Outros",
+		},
+		{
+			name:     "Santander Way credit card purchase",
+			source:   "br.com.santander.way",
+			title:    "Compra aprovada",
+			body:     "Compra aprovada no cartão Santander final 1234 no valor de R$ 89,90 em Drogaria Raia.",
+			wantBank: "Santander",
+			wantAmt:  89.90,
+			wantType: "despesa",
+			wantMeth: "credito",
+			wantCat:  "Saúde",
+		},
+		{
+			name:     "Bradesco Cartoes fuel purchase",
+			source:   "br.com.bradesco.cartoes",
+			title:    "Bradesco Cartões",
+			body:     "Compra aprovada de R$ 180,00 em POSTO SHELL no cartão de crédito.",
+			wantBank: "Bradesco",
+			wantAmt:  180.00,
+			wantType: "despesa",
+			wantMeth: "credito",
+			wantCat:  "Transporte",
+		},
+		{
+			name:     "Mercado Pago Pix sent",
+			source:   "com.mercadopago.wallet",
+			title:    "Pix enviado",
+			body:     "Você pagou R$ 55,00 para Padaria Central via Pix.",
+			wantBank: "Mercado Pago",
+			wantAmt:  55.00,
+			wantType: "despesa",
+			wantMeth: "pix",
+			wantCat:  "Alimentação",
+		},
+		{
+			name:     "Caixa Tem supermarket purchase",
+			source:   "br.gov.caixa.tem",
+			title:    "CAIXA",
+			body:     "Compra aprovada de R$ 145,00 em SUPERMERCADO EXTRA no débito.",
+			wantBank: "Caixa",
+			wantAmt:  145.00,
+			wantType: "despesa",
+			wantMeth: "debito",
+			wantCat:  "Alimentação",
+		},
+		{
 			name:     "Apple Pay shortcut supermarket",
 			source:   "Apple Pay",
 			title:    "Apple Pay",
@@ -88,4 +143,22 @@ func TestParseBrazilianBankNotifications(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("Extract incoming payer description", func(t *testing.T) {
+		got := ParseNotification("com.nu.production", "Transferência recebida", "Você recebeu uma transferência de R$ 1.300,00 de AUDITOP AUDITORES INDEPENDENTES.", 0, now)
+		if got.Description != "AUDITOP AUDITORES INDEPENDENTES" {
+			t.Errorf("Description = %q, want AUDITOP AUDITORES INDEPENDENTES", got.Description)
+		}
+	})
+
+	t.Run("Ignore crypto price alert and marketing promos", func(t *testing.T) {
+		btc := ParseNotification("com.nu.production", "BTC caiu 3,1% em 11h", "Agora, BTC está valendo R$ 270.162,11.", 0, now)
+		if btc.Amount != 0 {
+			t.Errorf("expected BTC price alert to be ignored (Amount=0), got %.2f", btc.Amount)
+		}
+		promo := ParseNotification("com.nu.production", "Sempre preocupado com o celular?", "Conheça um seguro feito para você por R$ 29,90.", 0, now)
+		if promo.Amount != 0 {
+			t.Errorf("expected promo alert to be ignored (Amount=0), got %.2f", promo.Amount)
+		}
+	})
 }

@@ -64,6 +64,34 @@
             </div>
           </div>
 
+          <div v-if="nativeAndroid && nativeDiag" class="v2-diag-box">
+            <div class="v2-diag-head">
+              <strong>Diagnóstico do Leitor Android</strong>
+              <button type="button" class="v2-btn sm" @click="refreshNativeDiag(true)">
+                <AppIcon name="refresh" :size="13" />
+                <span>Reconectar e Atualizar</span>
+              </button>
+            </div>
+            <div class="v2-diag-pills">
+              <span class="v2-badge" :class="nativeDiag.granted ? 'green' : 'red'">
+                Permissão: {{ nativeDiag.granted ? 'Concedida' : 'Pendente' }}
+              </span>
+              <span class="v2-badge" :class="nativeDiag.connected ? 'green' : 'amber'">
+                Serviço: {{ nativeDiag.connected ? 'Conectado' : 'Aguardando reconexão' }}
+              </span>
+              <span class="v2-badge" :class="nativeDiag.hasToken && nativeDiag.captureEnabled ? 'green' : 'red'">
+                Sync: {{ nativeDiag.hasToken && nativeDiag.captureEnabled ? `Ativo (${nativeDiag.packageCount} bancos)` : 'Não sincronizado' }}
+              </span>
+            </div>
+            <p v-if="nativeDiag.lastTime" class="v2-diag-line v2-mono">
+              Último evento ({{ nativeDiag.lastTime }}): {{ nativeDiag.lastPkg }} • {{ nativeDiag.lastStatus }}
+              <template v-if="nativeDiag.lastPreview"> — {{ nativeDiag.lastPreview }}</template>
+            </p>
+            <p v-else class="v2-diag-line">
+              Nenhuma notificação bancária interceptada ainda desde a ativação. Em celulares Xiaomi/Samsung, defina a Bateria do GoFund como <strong>Sem restrições</strong> para o sistema não pausar o leitor em segundo plano.
+            </p>
+          </div>
+
           <div class="v2-banks-grid">
             <button
               v-for="bank in data.supportedBanks"
@@ -319,7 +347,14 @@ import { useRouter } from 'vue-router'
 import { useDataStore } from '../stores/data.js'
 import { useAppStore } from '../stores/app.js'
 import { usePwaInstall } from '../composables/usePwaInstall.js'
-import { isNativeAndroid, checkNotificationAccess, openNotificationAccessSettings } from '../services/nativeNotifications.js'
+import {
+  isNativeAndroid,
+  checkNotificationAccess,
+  openNotificationAccessSettings,
+  getNativeNotificationDiagnostics,
+  rebindNativeNotificationListener,
+  requestPostNotificationsPermission,
+} from '../services/nativeNotifications.js'
 import AppIcon from '../components/AppIcon.vue'
 import { CATEGORY_ICON_CHOICES, getCategoryIconName } from '../utils/categoryIcons.js'
 import { defaultCategoryTypes } from '../helpers.js'
@@ -335,6 +370,19 @@ const deletePassword = ref('')
 const deletingAccount = ref(false)
 const nativeAndroid = isNativeAndroid()
 const nativeAccessGranted = ref(false)
+const nativeDiag = ref(null)
+
+async function refreshNativeDiag(doRebind = false) {
+  if (!nativeAndroid) return
+  if (doRebind) {
+    await requestPostNotificationsPermission()
+    await rebindNativeNotificationListener()
+    await data.fetchInboxSettings()
+  }
+  const status = await checkNotificationAccess()
+  nativeAccessGranted.value = status.granted
+  nativeDiag.value = await getNativeNotificationDiagnostics()
+}
 
 onMounted(async () => {
   const s = await data.fetchInboxSettings()
@@ -342,8 +390,7 @@ onMounted(async () => {
     enabledBanksLocal.value = [...s.enabledBanks]
   }
   if (nativeAndroid) {
-    const status = await checkNotificationAccess()
-    nativeAccessGranted.value = status.granted
+    await refreshNativeDiag(true)
   }
 })
 
@@ -356,10 +403,7 @@ async function handleNativePermission() {
   })
   if (!ok) return
   await openNotificationAccessSettings()
-  setTimeout(async () => {
-    const status = await checkNotificationAccess()
-    nativeAccessGranted.value = status.granted
-  }, 1500)
+  setTimeout(() => refreshNativeDiag(true), 1500)
 }
 
 watch(() => data.inboxSettings, (s) => {
@@ -381,6 +425,7 @@ async function saveBankWhitelist() {
     captureEnabled: true,
     enabledBanks: enabledBanksLocal.value,
   })
+  await refreshNativeDiag(false)
 }
 
 async function handleSimulateInbox() {
@@ -674,6 +719,34 @@ async function deleteCategory(c) {
   justify-content: space-between;
   gap: 0.75rem;
   flex-wrap: wrap;
+}
+.v2-diag-box {
+  padding: 0.8rem 0.9rem;
+  border-radius: 12px;
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.v2-diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.v2-diag-pills {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.v2-diag-line {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--v2-text-2);
+  word-break: break-word;
 }
 .v2-banks-grid {
   display: grid;

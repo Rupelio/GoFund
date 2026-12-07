@@ -143,18 +143,25 @@
               <AppIcon name="bell" :size="16" class="v2-tone-primary" />
               <h2 class="v2-card-title">Gastos capturados do celular</h2>
             </div>
-            <span v-if="data.inboxCount > 0" class="v2-badge primary">{{ data.inboxCount }} pendente(s)</span>
-            <button v-else type="button" class="v2-btn sm" @click="data.simulateInboxNotification()">
-              <AppIcon name="bell" :size="13" />
-              <span>Simular captura</span>
-            </button>
+            <div style="display:flex;align-items:center;gap:0.4rem">
+              <button type="button" class="v2-icon-btn" title="Atualizar capturas" aria-label="Atualizar capturas" @click="data.fetchInbox()">
+                <AppIcon name="refresh" :size="14" />
+              </button>
+              <span v-if="data.inboxCount > 0" class="v2-badge primary">{{ data.inboxCount }} pendente(s)</span>
+              <button v-else type="button" class="v2-btn sm" @click="data.simulateInboxNotification()">
+                <AppIcon name="bell" :size="13" />
+                <span>Simular captura</span>
+              </button>
+            </div>
           </div>
 
           <template v-if="data.inboxItems.length">
             <div class="v2-inbox-item">
               <div class="v2-inbox-item-top">
                 <span class="v2-inbox-src">{{ data.inboxItems[0].sourceApp }} • {{ getMethodLabel(data.inboxItems[0].parsedMethod) }}</span>
-                <strong class="v2-mono v2-tone-red">{{ formatCurrency(data.inboxItems[0].parsedAmount) }}</strong>
+                <strong class="v2-mono" :class="data.inboxItems[0].parsedType === 'receita' ? 'v2-tone-green' : 'v2-tone-red'">
+                  {{ data.inboxItems[0].parsedType === 'receita' ? '+' : '-' }} {{ formatCurrency(data.inboxItems[0].parsedAmount) }}
+                </strong>
               </div>
               <p class="v2-inbox-desc">{{ data.inboxItems[0].parsedDescription }}</p>
               <div class="v2-inbox-actions">

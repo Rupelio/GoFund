@@ -33,11 +33,15 @@ func NewInboxHandler(inboxRepo *postgres.InboxRepo, txnRepo *postgres.Transactio
 }
 
 type ingestRequest struct {
-	SourceApp  string  `json:"sourceApp"`
-	Title      string  `json:"title"`
-	Body       string  `json:"body"`
-	Amount     float64 `json:"amount"`
-	ReceivedAt string  `json:"receivedAt"`
+	SourceApp   string  `json:"sourceApp"`
+	PackageName string  `json:"packageName"`
+	App         string  `json:"app"`
+	Title       string  `json:"title"`
+	Body        string  `json:"body"`
+	Text        string  `json:"text"`
+	Message     string  `json:"message"`
+	Amount      float64 `json:"amount"`
+	ReceivedAt  string  `json:"receivedAt"`
 }
 
 // Ingest accepts bank notifications from Android (Bearer JWT) OR iOS Apple Pay Shortcut (X-Inbox-Token).
@@ -56,7 +60,14 @@ func (h *InboxHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if strings.TrimSpace(req.Title) == "" && strings.TrimSpace(req.Body) == "" && req.Amount <= 0 {
+	bodyText := strings.TrimSpace(req.Body)
+	if bodyText == "" {
+		bodyText = strings.TrimSpace(req.Text)
+	}
+	if bodyText == "" {
+		bodyText = strings.TrimSpace(req.Message)
+	}
+	if strings.TrimSpace(req.Title) == "" && bodyText == "" && req.Amount <= 0 {
 		WriteError(w, http.StatusBadRequest, "title, body or amount is required")
 		return
 	}
@@ -68,14 +79,21 @@ func (h *InboxHandler) Ingest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	parsed := inbox.ParseNotification(req.SourceApp, req.Title, req.Body, req.Amount, receivedAt)
+	sourceRaw := strings.TrimSpace(req.SourceApp)
+	if sourceRaw == "" {
+		sourceRaw = strings.TrimSpace(req.PackageName)
+	}
+	if sourceRaw == "" {
+		sourceRaw = strings.TrimSpace(req.App)
+	}
+	parsed := inbox.ParseNotification(sourceRaw, req.Title, bodyText, req.Amount, receivedAt)
 	if parsed.Amount <= 0 {
 		WriteError(w, http.StatusUnprocessableEntity, "could not extract a valid amount from notification")
 		return
 	}
 
 	suggestedAccID := h.matchAccountBySource(ctx, userID, parsed.SourceApp, parsed.Method)
-	dto, duplicate, err := h.inboxRepo.InsertPending(ctx, userID, req.Title, req.Body, parsed, suggestedAccID, receivedAt)
+	dto, duplicate, err := h.inboxRepo.InsertPending(ctx, userID, req.Title, bodyText, parsed, suggestedAccID, receivedAt)
 	if err != nil {
 		slog.Error("inbox ingest failed", "error", err)
 		WriteError(w, http.StatusInternalServerError, "could not store notification")

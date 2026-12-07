@@ -13,25 +13,26 @@ import (
 
 // BankDef describes a supported Brazilian bank and its Android package name.
 type BankDef struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	PackageName string `json:"packageName"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	PackageName   string   `json:"packageName"`
+	ExtraPackages []string `json:"extraPackages,omitempty"`
 }
 
-// SupportedBanks is the strict whitelist of Brazilian banking apps.
+// SupportedBanks is the strict whitelist of Brazilian banking apps (including companion card apps).
 var SupportedBanks = []BankDef{
 	{ID: "nubank", Name: "Nubank", PackageName: "com.nu.production"},
 	{ID: "inter", Name: "Banco Inter", PackageName: "br.com.intermedium"},
-	{ID: "itau", Name: "Itaú", PackageName: "com.itau"},
-	{ID: "bradesco", Name: "Bradesco", PackageName: "com.bradesco"},
-	{ID: "santander", Name: "Santander", PackageName: "com.santander.app"},
-	{ID: "bb", Name: "Banco do Brasil", PackageName: "br.com.bb.android"},
-	{ID: "caixa", Name: "Caixa", PackageName: "br.com.gabba.Caixa"},
+	{ID: "itau", Name: "Itaú", PackageName: "com.itau", ExtraPackages: []string{"com.itaucard.activity", "com.itau.iti"}},
+	{ID: "bradesco", Name: "Bradesco", PackageName: "com.bradesco", ExtraPackages: []string{"br.com.bradesco.cartoes", "br.com.bradesco.next"}},
+	{ID: "santander", Name: "Santander", PackageName: "com.santander.app", ExtraPackages: []string{"br.com.santander.way"}},
+	{ID: "bb", Name: "Banco do Brasil", PackageName: "br.com.bb.android", ExtraPackages: []string{"br.com.bb.ourocard"}},
+	{ID: "caixa", Name: "Caixa", PackageName: "br.com.gabba.Caixa", ExtraPackages: []string{"br.gov.caixa.tem", "br.gov.caixa.cartoes"}},
 	{ID: "c6", Name: "C6 Bank", PackageName: "com.c6bank.app"},
 	{ID: "mercadopago", Name: "Mercado Pago", PackageName: "com.mercadopago.wallet"},
 	{ID: "picpay", Name: "PicPay", PackageName: "com.picpay"},
 	{ID: "xp", Name: "XP", PackageName: "br.com.xp.carteira"},
-	{ID: "btg", Name: "BTG Pactual", PackageName: "com.btg.pactual.banking"},
+	{ID: "btg", Name: "BTG Pactual", PackageName: "com.btg.pactual.banking", ExtraPackages: []string{"com.btg.pactual.digital.mobile"}},
 }
 
 // DefaultEnabledBanks returns the default whitelist IDs enabled for new users.
@@ -53,6 +54,7 @@ type ParsedNotification struct {
 var (
 	reCurrencyBRL = regexp.MustCompile(`(?i)r\$\s*([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2}|[0-9]+,[0-9]{2}|[0-9]+\.[0-9]{2})`)
 	rePlainAmount = regexp.MustCompile(`\b([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2}|[0-9]+,[0-9]{2})\b`)
+	reMerchantDe  = regexp.MustCompile(`(?i)r\$\s*[0-9\.,]+\s+(?:de|por)\s+([A-Za-z0-9À-ÿ*&\-\.\s]{2,70})`)
 	reMerchantEm  = regexp.MustCompile(`(?i)(?:em|no|na|para|estabelecimento|estab\.?)\s+([A-Za-z0-9À-ÿ*&\-\.\s]{2,50})`)
 	reCleanupTail = regexp.MustCompile(`(?i)\b(?:no\s+valor|com\s+o\s+cart|no\s+cart|via\s+pix|foi\s+aprovad|aprovad|em\s+\d+x|às\s+\d{2}:\d{2}|dia\s+\d{2}).*$`)
 )
@@ -68,6 +70,11 @@ func NormalizeBankSource(raw string) string {
 		if low == strings.ToLower(b.PackageName) || low == b.ID || strings.Contains(low, strings.ToLower(b.Name)) {
 			return b.Name
 		}
+		for _, ep := range b.ExtraPackages {
+			if low == strings.ToLower(ep) {
+				return b.Name
+			}
+		}
 	}
 	if strings.Contains(low, "apple") || strings.Contains(low, "wallet") || strings.Contains(low, "carteira") {
 		return "Apple Pay"
@@ -80,6 +87,15 @@ func ParseNotification(sourceApp, title, body string, explicitAmount float64, re
 	source := NormalizeBankSource(sourceApp)
 	combined := strings.TrimSpace(title + " " + body)
 	low := strings.ToLower(combined)
+
+	// Ignore price alerts, crypto tickers and marketing promos that happen to mention R$
+	if explicitAmount <= 0 && containsAny(low, []string{
+		"está valendo", "esta valendo", "caiu ", "subiu ", "conheça um seguro", "conheca um seguro",
+		"empréstimo pré-aprovado", "emprestimo pre-aprovado", "limite pré-aprovado", "indique e ganhe",
+		"promoção", "promocao", "aproveite a oferta", "desconto exclusivo",
+	}) {
+		return ParsedNotification{SourceApp: source}
+	}
 
 	amount := explicitAmount
 	if amount <= 0 {
@@ -163,6 +179,19 @@ func parseBRNumber(raw string) float64 {
 }
 
 func extractMerchant(title, body string) string {
+	// First check incoming transfer pattern: "R$ 1.300,00 de NOME DO PAGADOR"
+	for _, candidate := range []string{body, title} {
+		if m := reMerchantDe.FindStringSubmatch(candidate); len(m) > 1 {
+			clean := strings.TrimSpace(reCleanupTail.ReplaceAllString(m[1], ""))
+			clean = strings.Trim(clean, " .,-:;!*")
+			if len(clean) >= 2 {
+				if len(clean) > 70 {
+					clean = strings.TrimSpace(clean[:70])
+				}
+				return clean
+			}
+		}
+	}
 	for _, candidate := range []string{body, title} {
 		if m := reMerchantEm.FindStringSubmatch(candidate); len(m) > 1 {
 			clean := strings.TrimSpace(reCleanupTail.ReplaceAllString(m[1], ""))

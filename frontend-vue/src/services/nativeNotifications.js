@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
+import { LocalNotifications } from '@capacitor/local-notifications'
 
 const BankNotificationBridge = registerPlugin('BankNotificationBridge')
 
@@ -35,6 +36,39 @@ export async function openNotificationAccessSettings() {
     return true
   } catch {
     return false
+  }
+}
+
+export async function requestPostNotificationsPermission() {
+  if (!isNativeAndroid()) return false
+  try {
+    const status = await LocalNotifications.checkPermissions()
+    if (status?.display !== 'granted') {
+      const req = await LocalNotifications.requestPermissions()
+      return req?.display === 'granted'
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function rebindNativeNotificationListener() {
+  if (!isNativeAndroid()) return false
+  try {
+    await BankNotificationBridge.requestRebind()
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function getNativeNotificationDiagnostics() {
+  if (!isNativeAndroid()) return null
+  try {
+    return await BankNotificationBridge.getDiagnostics()
+  } catch {
+    return null
   }
 }
 

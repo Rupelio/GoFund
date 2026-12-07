@@ -2455,9 +2455,16 @@ export const useDataStore = defineStore('data', () => {
   function syncNativeBridgeFromSettings(settingsObj) {
     if (!auth.token || !settingsObj) return
     const enabledIds = Array.isArray(settingsObj.enabledBanks) ? settingsObj.enabledBanks : []
-    const pkgs = supportedBanks.value
-      .filter(b => enabledIds.includes(b.id) && b.packageName)
-      .map(b => b.packageName)
+    const pkgs = []
+    for (const b of supportedBanks.value) {
+      if (!enabledIds.includes(b.id)) continue
+      if (b.packageName) pkgs.push(b.packageName)
+      if (Array.isArray(b.extraPackages)) {
+        for (const ep of b.extraPackages) {
+          if (ep) pkgs.push(ep)
+        }
+      }
+    }
     syncNativeNotificationConfig({
       token: auth.token,
       enabledPackages: pkgs,

@@ -43,24 +43,78 @@ public class BankNotificationListener extends NotificationListenerService {
     public static final String KEY_API_BASE = "api_base";
     public static final String KEY_ENABLED = "capture_enabled";
     public static final String KEY_PACKAGES = "enabled_packages";
+    public static final String KEY_CONNECTED = "listener_connected";
+    public static final String KEY_EVENTS_SEEN = "events_seen_count";
+    public static final String KEY_LAST_PKG = "last_event_pkg";
+    public static final String KEY_LAST_STATUS = "last_event_status";
+    public static final String KEY_LAST_TIME = "last_event_time";
+    public static final String KEY_LAST_PREVIEW = "last_event_preview";
     private static final String CHANNEL_ID = "gofund_inbox";
 
     private static final Set<String> HARDCODED_BANK_WHITELIST = new HashSet<>(Arrays.asList(
         "com.nu.production",
         "br.com.intermedium",
         "com.itau",
+        "com.itaucard.activity",
+        "com.itau.iti",
         "com.bradesco",
+        "br.com.bradesco.cartoes",
+        "br.com.bradesco.next",
         "com.santander.app",
+        "br.com.santander.way",
         "br.com.bb.android",
+        "br.com.bb.ourocard",
         "br.com.gabba.Caixa",
+        "br.gov.caixa.tem",
+        "br.gov.caixa.cartoes",
         "com.c6bank.app",
         "com.mercadopago.wallet",
         "com.picpay",
         "br.com.xp.carteira",
+        "com.btg.pactual.banking",
         "com.btg.pactual.digital.mobile"
     ));
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    @Override
+    public void onListenerConnected() {
+        super.onListenerConnected();
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CONNECTED, true)
+            .apply();
+        Log.i(TAG, "BankNotificationListener connected to Android NotificationManager");
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        super.onListenerDisconnected();
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CONNECTED, false)
+            .apply();
+        Log.w(TAG, "BankNotificationListener disconnected");
+    }
+
+    private void recordDiagnostic(String pkg, String status, String preview) {
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int seen = prefs.getInt(KEY_EVENTS_SEEN, 0) + 1;
+            SimpleDateFormat fmt = new SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault());
+            String safePreview = preview == null ? "" : (preview.length() > 90 ? preview.substring(0, 90) + "..." : preview);
+            prefs.edit()
+                .putBoolean(KEY_CONNECTED, true)
+                .putInt(KEY_EVENTS_SEEN, seen)
+                .putString(KEY_LAST_PKG, pkg != null ? pkg : "")
+                .putString(KEY_LAST_STATUS, status != null ? status : "")
+                .putString(KEY_LAST_TIME, fmt.format(new Date()))
+                .putString(KEY_LAST_PREVIEW, safePreview)
+                .apply();
+        } catch (Exception ignored) {
+            // Never crash on diagnostic logging
+        }
+    }
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
@@ -70,22 +124,13 @@ public class BankNotificationListener extends NotificationListenerService {
             return;
         }
 
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        if (!prefs.getBoolean(KEY_ENABLED, false)) {
-            return;
-        }
-        final String token = prefs.getString(KEY_TOKEN, "");
-        if (token == null || token.trim().isEmpty()) {
-            return;
-        }
-
-        Set<String> enabledPackages = prefs.getStringSet(KEY_PACKAGES, null);
-        if (enabledPackages != null && !enabledPackages.isEmpty() && !enabledPackages.contains(pkg)) {
-            return;
-        }
-
         Notification notification = sbn.getNotification();
         if (notification == null || notification.extras == null) return;
+
+        // Ignore Android group summary container notifications
+        if ((notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
+            return;
+        }
 
         Bundle extras = notification.extras;
         CharSequence titleCs = extras.getCharSequence(Notification.EXTRA_TITLE);
@@ -93,13 +138,56 @@ public class BankNotificationListener extends NotificationListenerService {
         CharSequence textCs = extras.getCharSequence(Notification.EXTRA_TEXT);
 
         final String title = titleCs != null ? titleCs.toString().trim() : "";
-        final String body = bigTextCs != null && bigTextCs.length() > 0
+        String body = bigTextCs != null && bigTextCs.length() > 0
             ? bigTextCs.toString().trim()
             : (textCs != null ? textCs.toString().trim() : "");
 
+        if (body.isEmpty()) {
+            CharSequence[] lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+            if (lines != null && lines.length > 0) {
+                body = lines[lines.length - 1] != null ? lines[lines.length - 1].toString().trim() : "";
+            }
+        }
+
         if (title.isEmpty() && body.isEmpty()) return;
 
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean(KEY_ENABLED, false)) {
+            recordDiagnostic(pkg, "captura_desativada_no_app", title + ": " + body);
+            return;
+        }
+        final String token = prefs.getString(KEY_TOKEN, "");
+        if (token == null || token.trim().isEmpty()) {
+            recordDiagnostic(pkg, "sem_token_login", title + ": " + body);
+            return;
+        }
+
+        Set<String> enabledPackages = prefs.getStringSet(KEY_PACKAGES, null);
+        if (enabledPackages != null && !enabledPackages.isEmpty() && !enabledPackages.contains(pkg)) {
+            recordDiagnostic(pkg, "banco_desmarcado_na_whitelist", title);
+            return;
+        }
+
         String combinedLower = (title + " " + body).toLowerCase(Locale.ROOT);
+
+        // Ignore market price alerts & marketing promos (e.g. "BTC caiu 3,1%... está valendo R$...")
+        boolean isNoisePromo = combinedLower.contains("está valendo")
+            || combinedLower.contains("esta valendo")
+            || combinedLower.contains("caiu ")
+            || combinedLower.contains("subiu ")
+            || combinedLower.contains("conheça um seguro")
+            || combinedLower.contains("conheca um seguro")
+            || combinedLower.contains("promoção")
+            || combinedLower.contains("promocao")
+            || combinedLower.contains("indique e ganhe")
+            || combinedLower.contains("pré-aprovad")
+            || combinedLower.contains("pre-aprovad");
+
+        if (isNoisePromo) {
+            recordDiagnostic(pkg, "ignorado_alerta_ou_promo", title);
+            return;
+        }
+
         boolean looksFinancial = combinedLower.contains("r$")
             || combinedLower.contains("compra")
             || combinedLower.contains("pix")
@@ -115,13 +203,15 @@ public class BankNotificationListener extends NotificationListenerService {
             || combinedLower.contains("credito");
 
         if (!looksFinancial) {
+            recordDiagnostic(pkg, "ignorado_sem_valor_financeiro", title);
             return;
         }
 
         final String apiBase = prefs.getString(KEY_API_BASE, "https://gestao-api.fly.dev");
         final long postTime = sbn.getPostTime() > 0 ? sbn.getPostTime() : System.currentTimeMillis();
+        final String finalBody = body;
 
-        executor.execute(() -> sendToGoFundApi(apiBase, token, pkg, title, body, postTime));
+        executor.execute(() -> sendToGoFundApi(apiBase, token, pkg, title, finalBody, postTime));
     }
 
     private void sendToGoFundApi(String apiBase, String token, String pkg, String title, String body, long postTimeMs) {
@@ -131,8 +221,8 @@ public class BankNotificationListener extends NotificationListenerService {
             URL url = new URL(base + "/api/inbox/ingest");
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(10000);
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(12000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
             conn.setRequestProperty("Authorization", "Bearer " + token);
@@ -141,6 +231,7 @@ public class BankNotificationListener extends NotificationListenerService {
             iso.setTimeZone(TimeZone.getTimeZone("UTC"));
 
             JSONObject payload = new JSONObject();
+            payload.put("sourceApp", pkg);
             payload.put("packageName", pkg);
             payload.put("title", title);
             payload.put("body", body);
@@ -152,11 +243,13 @@ public class BankNotificationListener extends NotificationListenerService {
             }
 
             int status = conn.getResponseCode();
+            recordDiagnostic(pkg, "HTTP " + status, title + " — " + body);
             if (status == HttpURLConnection.HTTP_CREATED) {
                 showClassifyNotification(title, body);
             }
         } catch (Exception e) {
             Log.w(TAG, "Failed to forward bank notification to GoFund API", e);
+            recordDiagnostic(pkg, "erro_rede: " + e.getClass().getSimpleName(), title);
         } finally {
             if (conn != null) {
                 conn.disconnect();
@@ -190,7 +283,7 @@ public class BankNotificationListener extends NotificationListenerService {
             String preview = body.isEmpty() ? title : body;
             NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("Novo gasto capturado pelo GoFund")
+                .setContentTitle("Nova movimentação capturada pelo GoFund")
                 .setContentText(preview)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(preview + "\nToque para classificar em 1 toque."))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

@@ -12,6 +12,8 @@ import AssistantWidget from '../components/AssistantWidget.vue'
 import InboxClassifyModal from '../components/InboxClassifyModal.vue'
 import AppIcon from '../components/AppIcon.vue'
 import LandingView from '../views/LandingView.vue'
+import { App as CapApp } from '@capacitor/app'
+import { isNativeAndroid, requestPostNotificationsPermission, rebindNativeNotificationListener } from '../services/nativeNotifications.js'
 
 const showMoreSheet = ref(false)
 const moreNavItems = [
@@ -145,6 +147,11 @@ async function loadInitialData() {
   showGlobalLoader.value = false
   if (res?.ok) {
     data.fetchInbox()
+    data.fetchInboxSettings()
+    if (isNativeAndroid()) {
+      requestPostNotificationsPermission()
+      rebindNativeNotificationListener()
+    }
     return
   }
   if (res?.unauthorized) {
@@ -161,8 +168,29 @@ function handleBeforeUnload() {
 
 const isPublicLanding = computed(() => !auth.isAuthenticated && route.name === 'dashboard')
 
+let capAppStateHandle = null
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible' && auth.isAuthenticated) {
+    data.fetchInbox()
+  }
+}
+
 onMounted(async () => {
   window.addEventListener('beforeunload', handleBeforeUnload)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  if (isNativeAndroid()) {
+    try {
+      capAppStateHandle = await CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive && auth.isAuthenticated) {
+          data.fetchInbox()
+          data.fetchInboxSettings()
+        }
+      })
+    } catch {
+      // Ignore outside native shell
+    }
+  }
   if (!auth.isAuthenticated) {
     showGlobalLoader.value = false
     return
@@ -172,6 +200,8 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+  capAppStateHandle?.remove?.()
 })
 
 // ── Drag & Drop CSV ─────────────────────────────────
