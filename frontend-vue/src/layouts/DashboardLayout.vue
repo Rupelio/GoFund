@@ -534,45 +534,49 @@ async function undoLastImportBatch() {
       <div class="content v2-content">
         <AppTopbar>
           <template #actions>
-            <button class="v2-btn" type="button" @click="triggerCsvImport">
-              <AppIcon name="upload" :size="15" />
-              <span>Importar CSV</span>
-            </button>
-            <div style="position:relative;display:inline-block">
-              <button class="v2-btn" type="button" data-export-toggle @click="showExportMenu = !showExportMenu">
-                <AppIcon name="download" :size="15" />
-                <span>Exportar</span>
-                <AppIcon name="chevronDown" :size="14" />
+            <div class="v2-topbar-actions">
+              <button class="v2-btn" type="button" @click="triggerCsvImport">
+                <AppIcon name="upload" :size="15" />
+                <span class="v2-topbar-lbl-full">Importar CSV</span>
+                <span class="v2-topbar-lbl-short">Importar</span>
               </button>
-              <div
-                v-if="showExportMenu"
-                class="export-dropdown"
-                style="position:absolute;top:calc(100% + 6px);right:0;z-index:50;min-width:190px;background:var(--v2-surface);border:1px solid var(--v2-border);border-radius:12px;box-shadow:var(--v2-shadow-md);padding:0.35rem;display:flex;flex-direction:column;gap:2px"
-                @click="showExportMenu = false"
-              >
-                <button type="button" class="v2-nav-item" style="border:0;background:transparent;width:100%;cursor:pointer;text-align:left" @click="data.exportCsv('month')">
-                  <AppIcon name="calendar" :size="15" />
-                  <span>CSV do mês atual</span>
+              <div style="position:relative;display:inline-block">
+                <button class="v2-btn" type="button" data-export-toggle @click="showExportMenu = !showExportMenu">
+                  <AppIcon name="download" :size="15" />
+                  <span>Exportar</span>
+                  <AppIcon name="chevronDown" :size="14" />
                 </button>
-                <button type="button" class="v2-nav-item" style="border:0;background:transparent;width:100%;cursor:pointer;text-align:left" @click="data.exportCsv('all')">
-                  <AppIcon name="file" :size="15" />
-                  <span>CSV de todos os meses</span>
-                </button>
-                <button type="button" class="v2-nav-item" style="border:0;background:transparent;width:100%;cursor:pointer;text-align:left" @click="data.sendMonthlySummary">
-                  <AppIcon name="mail" :size="15" />
-                  <span>Enviar resumo por email</span>
-                </button>
+                <div
+                  v-if="showExportMenu"
+                  class="export-dropdown"
+                  style="position:absolute;top:calc(100% + 6px);right:0;z-index:70;min-width:236px;background:var(--v2-surface);border:1px solid var(--v2-border);border-radius:12px;box-shadow:var(--v2-shadow-md);padding:0.35rem;display:flex;flex-direction:column;gap:2px"
+                  @click="showExportMenu = false"
+                >
+                  <button type="button" class="v2-nav-item" style="border:0;background:transparent;width:100%;cursor:pointer;text-align:left;white-space:nowrap" @click="data.exportCsv('month')">
+                    <AppIcon name="calendar" :size="15" />
+                    <span>CSV do mês atual</span>
+                  </button>
+                  <button type="button" class="v2-nav-item" style="border:0;background:transparent;width:100%;cursor:pointer;text-align:left;white-space:nowrap" @click="data.exportCsv('all')">
+                    <AppIcon name="file" :size="15" />
+                    <span>CSV de todos os meses</span>
+                  </button>
+                  <button type="button" class="v2-nav-item" style="border:0;background:transparent;width:100%;cursor:pointer;text-align:left;white-space:nowrap" @click="data.sendMonthlySummary">
+                    <AppIcon name="mail" :size="15" />
+                    <span>Enviar resumo por email</span>
+                  </button>
+                </div>
               </div>
+              <button class="v2-btn soft-primary" type="button" title="Assistente Financeiro IA (G)" @click="openAssistant">
+                <AppIcon name="sparkles" :size="15" />
+                <span class="v2-topbar-lbl-full">Assistente IA</span>
+                <span class="v2-topbar-lbl-short">IA</span>
+              </button>
             </div>
             <button v-if="csvLastImportBatch" class="v2-btn danger" type="button" @click="undoLastImportBatch">
               <AppIcon name="refresh" :size="15" />
               <span>Desfazer Lote</span>
             </button>
             <input ref="csvInput" type="file" accept=".csv" multiple hidden @change="handleCsvFile" />
-            <button class="v2-btn soft-primary" type="button" title="Assistente Financeiro IA (G)" @click="openAssistant">
-              <AppIcon name="sparkles" :size="15" />
-              <span>Assistente IA</span>
-            </button>
           </template>
         </AppTopbar>
         <RouterView />

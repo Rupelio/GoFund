@@ -101,9 +101,12 @@
           </div>
 
           <div class="v2-cc-actions">
+            <button type="button" class="v2-cc-btn" @click="router.push({ name: 'transactions' })">Ver extrato</button>
             <button type="button" class="v2-cc-btn" @click="editAccount(card)">Editar</button>
             <button v-if="accountCsvSource(card.id)" type="button" class="v2-cc-btn" @click="unlinkAccountSource(card)">Desvincular CSV</button>
-            <button type="button" class="v2-cc-btn danger" @click="confirmDeleteAccount(card)">Excluir</button>
+            <button type="button" class="v2-cc-btn danger" title="Excluir cartão" aria-label="Excluir cartão" @click="confirmDeleteAccount(card)">
+              <AppIcon name="trash" :size="14" />
+            </button>
           </div>
         </article>
       </section>

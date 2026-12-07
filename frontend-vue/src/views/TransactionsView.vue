@@ -695,12 +695,27 @@ watch(showTransferFields, (enabled) => {
 }
 .v2-tx-selects {
   display: flex;
+  align-items: center;
   gap: 0.5rem;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 .v2-tx-selects select {
+  width: auto !important;
+  min-width: 155px;
+  height: 36px !important;
   font-size: 0.8rem !important;
-  padding: 0.35rem 0.65rem !important;
+  padding: 0.35rem 2.1rem 0.35rem 0.65rem !important;
+}
+@media (max-width: 640px) {
+  .v2-tx-selects {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .v2-tx-selects select {
+    width: 100% !important;
+    min-width: 0;
+  }
 }
 .v2-days-stack {
   display: flex;

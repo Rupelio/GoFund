@@ -29,7 +29,7 @@ async function handleSubmit() {
         <button class="btn primary" type="submit" :disabled="auth.loading">Enviar link</button>
       </form>
       <p v-if="sent" class="auth-success">Link enviado! Verifique sua caixa de entrada.</p>
-      <router-link to="/login" class="auth-link">&larr; Voltar ao login</router-link>
+      <router-link to="/login" class="auth-link" style="display:block;text-align:center;margin-top:1.1rem">&larr; Voltar ao login</router-link>
       <p v-if="auth.error" class="status-message error">{{ auth.error }}</p>
     </section>
   </main>

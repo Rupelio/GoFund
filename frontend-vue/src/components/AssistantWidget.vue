@@ -53,7 +53,7 @@ const chatInputRef = ref(null)
 const spendForm = ref({
   description: '',
   amount: null,
-  category: '',
+  category: 'Alimentação',
 })
 const activeEvaluation = ref(null)
 const selectedGoalId = ref('')
@@ -185,6 +185,12 @@ const availableCategories = computed(() => {
   }
   return list
 })
+
+watch(availableCategories, (list) => {
+  if (!spendForm.value.category && list.length) {
+    spendForm.value.category = list[0].name
+  }
+}, { immediate: true })
 
 const aiStatusBadge = computed(() => {
   if (!aiStatus.value.configured) return 'Modo Local'
@@ -972,6 +978,10 @@ onUnmounted(() => {
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22);
 }
 
+.ai-fab {
+  display: none !important;
+}
+
 .ai-fab.is-open i {
   color: var(--text, #f8fafc);
   font-size: 1.1rem;
@@ -1603,11 +1613,15 @@ onUnmounted(() => {
     display: none !important;
   }
   .ai-drawer {
-    bottom: 74px !important;
-    right: 10px !important;
-    left: 10px !important;
-    width: auto !important;
-    max-width: none !important;
+    bottom: 68px !important;
+    right: 0 !important;
+    left: 0 !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: calc(100vh - 120px) !important;
+    max-height: calc(100vh - 120px) !important;
+    border-radius: 20px 20px 0 0 !important;
+    border-bottom: 0 !important;
   }
 }
 </style>

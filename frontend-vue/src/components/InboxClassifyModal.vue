@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useDataStore } from '../stores/data.js'
 import { useAppStore } from '../stores/app.js'
 import AppIcon from './AppIcon.vue'
@@ -105,6 +105,15 @@ function close() {
   if (listening.value && recognition) recognition.stop()
   data.activeInboxItem = null
 }
+
+function handleEscKey(e) {
+  if (e.key === 'Escape' && item.value) {
+    close()
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', handleEscKey))
+onUnmounted(() => window.removeEventListener('keydown', handleEscKey))
 
 async function handleConfirm() {
   if (!item.value || saving.value) return

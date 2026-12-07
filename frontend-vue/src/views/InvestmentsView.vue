@@ -42,13 +42,10 @@
     <section v-if="marketRates" class="v2-card v2-inv-bcb">
       <div class="v2-inv-bcb-items">
         <span class="v2-badge primary">BCB Oficial</span>
-        <span>Selic: <strong class="v2-mono">{{ marketRates.selicAnnual.toFixed(2) }}% a.a.</strong></span>
-        <span>•</span>
-        <span>CDI: <strong class="v2-mono">{{ marketRates.cdiAnnual.toFixed(2) }}% a.a.</strong> ({{ marketRates.cdiMonthly.toFixed(2) }}%/mês)</span>
-        <span>•</span>
-        <span>Caixinha 100% CDI líq.: <strong class="v2-mono v2-tone-green">~{{ marketRates.caixinha100CdiNetMonthly.toFixed(2) }}%/mês</strong></span>
-        <span>•</span>
-        <span>IPCA 12m: <strong class="v2-mono">{{ marketRates.ipca12mAnnual.toFixed(2) }}%</strong></span>
+        <span class="v2-bcb-pill">Selic: <strong class="v2-mono">{{ marketRates.selicAnnual.toFixed(2) }}% a.a.</strong></span>
+        <span class="v2-bcb-pill">CDI: <strong class="v2-mono">{{ marketRates.cdiAnnual.toFixed(2) }}% a.a.</strong> ({{ marketRates.cdiMonthly.toFixed(2) }}%/mês)</span>
+        <span class="v2-bcb-pill">Caixinha 100% CDI líq.: <strong class="v2-mono v2-tone-green">~{{ marketRates.caixinha100CdiNetMonthly.toFixed(2) }}%/mês</strong></span>
+        <span class="v2-bcb-pill">IPCA 12m: <strong class="v2-mono">{{ marketRates.ipca12mAnnual.toFixed(2) }}%</strong></span>
       </div>
       <button class="v2-btn sm" type="button" :disabled="data.marketRatesLoading" @click="data.fetchMarketRates(true)">
         <AppIcon name="refresh" :size="13" />
@@ -123,8 +120,8 @@
               </select>
             </label>
             <label class="asset-search-action">
-              Ação
-              <button class="v2-btn" type="button" :disabled="assetLookup.loading" @click="handleSearchAssetOptions">
+              <span aria-hidden="true">&nbsp;</span>
+              <button class="v2-btn v2-inv-search-btn" type="button" :disabled="assetLookup.loading" @click="handleSearchAssetOptions">
                 <AppIcon name="search" :size="14" />
                 <span>{{ assetLookup.loading ? 'Buscando...' : 'Buscar no mercado' }}</span>
               </button>
@@ -218,7 +215,7 @@
                 />
                 <button
                   v-if="marketRates"
-                  class="v2-btn sm"
+                  class="v2-btn v2-cdi-btn"
                   type="button"
                   title="Preencher com CDI anual oficial do BCB"
                   @click="assetForm.annualYieldRate = marketRates.cdiAnnual"
@@ -1435,10 +1432,55 @@ watch(() => Number(assetForm.value.quantity || 0), (qty) => {
 .v2-inv-bcb-items {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.45rem;
   flex-wrap: wrap;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: var(--v2-text-2);
+}
+.v2-bcb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.22rem 0.55rem;
+  border-radius: 8px;
+  background: var(--v2-surface-2);
+  border: 1px solid var(--v2-border);
+  white-space: nowrap;
+}
+.v2-inv-page :deep(.row-3) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+  align-items: start;
+}
+.v2-inv-page :deep(.row-2) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+  align-items: start;
+}
+.v2-inv-page :deep(.row-3 > label),
+.v2-inv-page :deep(.row-2 > label) {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.v2-inv-search-btn {
+  height: 44px;
+  width: 100%;
+}
+.v2-cdi-btn {
+  height: 44px;
+  padding: 0 0.75rem;
+  font-size: 0.78rem;
+  flex-shrink: 0;
+}
+@media (max-width: 820px) {
+  .v2-inv-page :deep(.row-3),
+  .v2-inv-page :deep(.row-2) {
+    grid-template-columns: 1fr;
+  }
 }
 .v2-assets-list { display: flex; flex-direction: column; gap: 0.65rem; }
 .v2-asset-row {

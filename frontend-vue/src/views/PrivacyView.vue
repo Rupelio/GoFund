@@ -113,7 +113,7 @@ const app = useAppStore()
   color: var(--v2-text); font-family: 'Orbitron', sans-serif; font-weight: 800; font-size: 0.94rem; letter-spacing: 0.07em;
 }
 .legal-back-short { display: none; }
-.legal-body { padding-top: 2.5rem; padding-bottom: 4rem; display: flex; flex-direction: column; gap: 1.1rem; overflow-wrap: anywhere; }
+.legal-body { padding-top: 2.75rem; padding-bottom: 4rem; display: flex; flex-direction: column; gap: 1.1rem; overflow-wrap: anywhere; }
 .legal-kicker { font-size: 0.74rem; font-weight: 800; letter-spacing: 0.08em; color: var(--v2-primary); }
 .legal-title { margin: 0; font-size: clamp(1.65rem, 3.5vw, 2.2rem); font-weight: 800; color: var(--v2-text); }
 .legal-meta { margin: 0 0 0.5rem; font-size: 0.84rem; color: var(--v2-text-3); }

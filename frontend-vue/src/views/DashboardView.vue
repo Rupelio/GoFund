@@ -737,10 +737,12 @@ onMounted(renderAllCharts)
   justify-content: space-between;
   gap: 0.5rem;
   font-size: 0.84rem;
+  flex-wrap: wrap;
 }
 .v2-capsule-name {
   font-weight: 700;
   color: var(--v2-text);
+  min-width: 0;
 }
 .v2-capsule-period {
   font-weight: 500;
@@ -748,9 +750,11 @@ onMounted(renderAllCharts)
   color: var(--v2-text-3);
 }
 .v2-capsule-vals {
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   color: var(--v2-text-2);
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .v2-capsule-foot {
   display: flex;

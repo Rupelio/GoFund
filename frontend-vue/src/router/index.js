@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth.js'
+import { isNativeApp } from '../services/nativeNotifications.js'
 
 const routes = [
   {
@@ -136,6 +137,9 @@ router.beforeEach((to) => {
 
   const auth = useAuthStore()
   auth.error = ''
+  if (to.meta.publicRoot && !auth.isAuthenticated && isNativeApp()) {
+    return { name: 'login' }
+  }
   if (to.meta.requiresAuth && !auth.isAuthenticated) {
     return { name: 'login' }
   }

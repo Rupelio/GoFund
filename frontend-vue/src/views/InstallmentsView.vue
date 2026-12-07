@@ -213,9 +213,16 @@ function goNewInstallment() {
 .v2-bars-scroll { overflow-x: auto; padding-bottom: 0.25rem; }
 .v2-bars-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
   gap: 0.85rem;
-  min-width: 420px;
+}
+@media (max-width: 640px) {
+  .v2-bars-grid {
+    grid-template-columns: repeat(auto-fit, minmax(54px, 1fr));
+    gap: 0.45rem;
+  }
+  .v2-bar-val { font-size: 0.68rem; }
+  .v2-bar-lbl { font-size: 0.7rem; }
 }
 .v2-bar-col {
   display: flex;

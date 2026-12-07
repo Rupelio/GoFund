@@ -76,7 +76,7 @@
         </button>
       </div>
 
-      <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap">
+      <div class="v2-budget-controls">
         <select v-model="sortBy" aria-label="Ordenar orçamentos">
           <option value="risk">Ordenar: Mais críticos primeiro</option>
           <option value="alpha">Ordenar: Alfabética</option>
@@ -131,7 +131,7 @@
               <div style="display:flex;align-items:center;gap:0.6rem;min-width:0">
                 <span class="v2-mono" style="font-size:0.75rem;color:var(--v2-text-3)">{{ formatShortDate(t.date) }}</span>
                 <span style="font-weight:600;color:var(--v2-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ t.description }}</span>
-                <span class="v2-badge">{{ t.method }}</span>
+                <span class="v2-badge">{{ getMethodLabel(t.method) }}</span>
               </div>
               <strong class="v2-mono" style="font-size:0.84rem">{{ formatCurrency(t.amount) }}</strong>
             </div>
@@ -227,7 +227,7 @@ import { ref, computed, inject } from 'vue'
 import { useDataStore } from '../stores/data.js'
 import { useAppStore } from '../stores/app.js'
 import AppIcon from '../components/AppIcon.vue'
-import { formatCurrency, formatMonthLabel, getTodayDate } from '../helpers.js'
+import { formatCurrency, formatMonthLabel, getTodayDate, getMethodLabel } from '../helpers.js'
 
 const data = useDataStore()
 const app = useAppStore()
@@ -467,6 +467,28 @@ async function confirmDeleteBudget(b) {
 }
 .v2-budget-list { display: flex; flex-direction: column; gap: 0.85rem; }
 .v2-bcard { display: flex; flex-direction: column; gap: 0.7rem; }
+.v2-budget-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: nowrap;
+}
+.v2-budget-controls select {
+  width: auto !important;
+  min-width: 225px;
+  height: 36px !important;
+  padding: 0.35rem 2.15rem 0.35rem 0.7rem !important;
+}
+@media (max-width: 640px) {
+  .v2-budget-controls {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .v2-budget-controls select {
+    flex: 1;
+    min-width: 180px;
+  }
+}
 .v2-bcard-top {
   display: flex;
   align-items: center;
