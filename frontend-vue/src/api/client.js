@@ -1,4 +1,8 @@
-const API_BASE = import.meta.env.VITE_API_URL || ''
+const isNativeRuntime = typeof window !== 'undefined' && (
+  window.location.protocol === 'capacitor:' ||
+  Boolean(window.Capacitor?.isNativePlatform?.())
+)
+const API_BASE = import.meta.env.VITE_API_URL || (isNativeRuntime ? 'https://gestao-api.fly.dev' : '')
 
 class ApiError extends Error {
   constructor(status, message, data) {

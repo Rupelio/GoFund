@@ -10,12 +10,14 @@ import AppSidebar from '../components/layout/AppSidebar.vue'
 import AppTopbar from '../components/layout/AppTopbar.vue'
 import AssistantWidget from '../components/AssistantWidget.vue'
 import InboxClassifyModal from '../components/InboxClassifyModal.vue'
+import OnboardingWizard from '../components/OnboardingWizard.vue'
 import AppIcon from '../components/AppIcon.vue'
 import LandingView from '../views/LandingView.vue'
 import { App as CapApp } from '@capacitor/app'
 import { isNativeAndroid, requestPostNotificationsPermission, rebindNativeNotificationListener } from '../services/nativeNotifications.js'
 
 const showMoreSheet = ref(false)
+const showOnboarding = ref(false)
 const moreNavItems = [
   { name: 'accounts', label: 'Contas e Cartões', icon: 'card' },
   { name: 'goals', label: 'Metas', icon: 'target' },
@@ -152,6 +154,11 @@ async function loadInitialData() {
       requestPostNotificationsPermission()
       rebindNativeNotificationListener()
     }
+    const uid = auth.user?.id || 'default'
+    const alreadyDone = localStorage.getItem(`gf_onboarding_done_${uid}`) === '1'
+    if (!alreadyDone && data.accounts.length === 0 && data.transactions.length === 0) {
+      showOnboarding.value = true
+    }
     return
   }
   if (res?.unauthorized) {
@@ -176,8 +183,13 @@ function handleVisibilityChange() {
   }
 }
 
+function handleOpenOnboardingEvent() {
+  showOnboarding.value = true
+}
+
 onMounted(async () => {
   window.addEventListener('beforeunload', handleBeforeUnload)
+  window.addEventListener('gofund-open-onboarding', handleOpenOnboardingEvent)
   document.addEventListener('visibilitychange', handleVisibilityChange)
   if (isNativeAndroid()) {
     try {
@@ -200,6 +212,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload)
+  window.removeEventListener('gofund-open-onboarding', handleOpenOnboardingEvent)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   capAppStateHandle?.remove?.()
 })
@@ -216,14 +229,18 @@ function handleDragLeave(e) {
   dragCounter--
   if (dragCounter <= 0) { dragCounter = 0; showDropZone.value = false }
 }
+function isSupportedStatementFile(file) {
+  const lower = String(file?.name || '').toLowerCase()
+  return lower.endsWith('.csv') || lower.endsWith('.ofx') || lower.endsWith('.qfx')
+}
+
 async function handleDrop(e) {
   e.preventDefault()
   dragCounter = 0
   showDropZone.value = false
-  const files = Array.from(e.dataTransfer?.files || [])
-    .filter(file => String(file?.name || '').toLowerCase().endsWith('.csv'))
+  const files = Array.from(e.dataTransfer?.files || []).filter(isSupportedStatementFile)
   if (!files.length) {
-    app.showMessage('Arraste um ou mais arquivos .csv para importar.', 'error')
+    app.showMessage('Arraste um ou mais arquivos .ofx ou .csv para importar.', 'error')
     return
   }
   startCsvImportBatch(files)
@@ -289,8 +306,7 @@ function triggerCsvImport() {
 }
 
 function handleCsvFile(e) {
-  const files = Array.from(e.target?.files || [])
-    .filter(file => String(file?.name || '').toLowerCase().endsWith('.csv'))
+  const files = Array.from(e.target?.files || []).filter(isSupportedStatementFile)
   if (!files.length) return
   startCsvImportBatch(files)
   e.target.value = ''
@@ -301,10 +317,14 @@ async function startCsvImportBatch(files) {
     clearCsvImportNotice()
     csvImportJob.value = null
     csvKnownCurrentBalance.value = ''
-    // Read and parse CSV files without account ID yet
+    // Read and parse OFX/CSV files without account ID yet
     const result = await data.importCsvBatchCore(files, undefined)
     csvPendingFile.value = result
     csvSuggestedAccount.value = data.suggestAccountForBatch(result)
+    const ofxBalance = result?.fileSummaries?.find(f => Number.isFinite(f?.knownBalance))?.knownBalance
+    if (Number.isFinite(ofxBalance)) {
+      csvKnownCurrentBalance.value = String(ofxBalance)
+    }
     // Find earliest date for the account dialog label
     const items = result.parsed?.items || []
     csvEarliestDate.value = items.length ? items.reduce((min, t) => t.date < min ? t.date : min, items[0].date) : ''
@@ -567,7 +587,7 @@ async function undoLastImportBatch() {
             <div class="v2-topbar-actions">
               <button class="v2-btn" type="button" @click="triggerCsvImport">
                 <AppIcon name="upload" :size="15" />
-                <span class="v2-topbar-lbl-full">Importar CSV</span>
+                <span class="v2-topbar-lbl-full">Importar Extrato</span>
                 <span class="v2-topbar-lbl-short">Importar</span>
               </button>
               <div style="position:relative;display:inline-block">
@@ -606,7 +626,7 @@ async function undoLastImportBatch() {
               <AppIcon name="refresh" :size="15" />
               <span>Desfazer Lote</span>
             </button>
-            <input ref="csvInput" type="file" accept=".csv" multiple hidden @change="handleCsvFile" />
+            <input ref="csvInput" type="file" accept=".csv,.ofx,.qfx" multiple hidden @change="handleCsvFile" />
           </template>
         </AppTopbar>
         <RouterView />
@@ -682,11 +702,18 @@ async function undoLastImportBatch() {
     <!-- Global Bank Notification Quick-Classification Sheet -->
     <InboxClassifyModal />
 
+    <!-- 60-Second Guided Onboarding Wizard -->
+    <OnboardingWizard
+      :open="showOnboarding"
+      @close="showOnboarding = false"
+      @trigger-import="triggerCsvImport"
+    />
+
     <!-- Drop Zone Overlay -->
     <div v-if="showDropZone" class="dialog-backdrop" style="display:flex;align-items:center;justify-content:center;pointer-events:none">
       <div style="background:var(--surface-alt);border:3px dashed var(--primary);border-radius:16px;padding:3rem 4rem;text-align:center">
         <i class="fa-solid fa-file-csv" style="font-size:3rem;color:var(--primary);margin-bottom:1rem;display:block"></i>
-        <p style="font-size:1.2rem;color:var(--text)">Solte um ou mais arquivos CSV aqui para importar</p>
+        <p style="font-size:1.2rem;color:var(--text)">Solte arquivos .OFX ou .CSV do seu banco aqui para importar</p>
       </div>
     </div>
 
@@ -804,7 +831,7 @@ async function undoLastImportBatch() {
     <div v-if="showCsvImport && csvPreview" class="dialog-backdrop csv-dialog-backdrop" @click.self="showCsvImport = false">
       <section class="dialog-card csv-dialog csv-import-dialog" role="dialog">
         <header class="dialog-header">
-          <h3>Confirmar importação CSV</h3>
+          <h3>Confirmar importação de extrato</h3>
           <button class="dialog-close-btn" type="button" @click="showCsvImport = false">&times;</button>
         </header>
         <div class="dialog-body csv-dialog-body">

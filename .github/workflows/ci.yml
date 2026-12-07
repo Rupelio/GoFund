@@ -78,6 +78,9 @@ jobs:
             console.log("Zero-Emoji check passed!");
           '
 
+      - name: Run OFX & multi-bank CSV parser unit tests
+        run: npm run test:parsers
+
       - name: Build production bundle
         run: npm run build
 

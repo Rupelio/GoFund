@@ -48,21 +48,8 @@ jobs:
           npm run build:mobile
           npx cap sync android
 
-      - name: Assemble Debug APK
-        working-directory: frontend-vue/android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
-
-      - name: Upload GoFund Debug APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: GoFund-android-debug-apk
-          path: frontend-vue/android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
-
-      - name: Assemble Signed Release AAB (when Keystore secrets are configured)
-        id: release-aab
+      - name: Assemble Signed Release APK & AAB (when fixed Keystore secrets exist)
+        id: signed-release
         working-directory: frontend-vue/android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -70,23 +57,42 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          chmod +x gradlew
           if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "No Android release keystore configured; skipping signed AAB build."
-            echo "built=false" >> "$GITHUB_OUTPUT"
+            echo "No fixed release keystore configured; building debug APK fallback."
+            ./gradlew assembleDebug
+            echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
-          ./gradlew bundleRelease \
+          ./gradlew assembleRelease bundleRelease \
             -Pandroid.injected.signing.store.file=release.keystore \
             -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
             -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
             -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
-          echo "built=true" >> "$GITHUB_OUTPUT"
+          rm -f app/release.keystore
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Signed Release AAB artifact
-        if: steps.release-aab.outputs.built == 'true'
+      - name: Upload Signed Release APK (fixed signature — updates without losing permissions)
+        if: steps.signed-release.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoFund-android-signed-apk
+          path: frontend-vue/android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
+
+      - name: Upload Signed Release AAB (Google Play Console)
+        if: steps.signed-release.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: GoFund-android-release-aab
           path: frontend-vue/android/app/build/outputs/bundle/release/app-release.aab
           retention-days: 30
+
+      - name: Upload Debug APK fallback (when keystore not yet configured)
+        if: steps.signed-release.outputs.signed != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoFund-android-debug-apk
+          path: frontend-vue/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14

@@ -7,6 +7,13 @@ import { budgetsApi, goalsApi, accountsApi, categoriesApi, projectionApi, summar
 import { fetchBootstrap } from '../api/bootstrap.js'
 import { syncNativeNotificationConfig } from '../services/nativeNotifications.js'
 import {
+  isOfxContent,
+  parseOfxStatement,
+  locateCsvHeaderRow,
+  detectBankFromMetadata,
+  isSummaryOrBalanceRow,
+} from '../utils/bankImportParsers.js'
+import {
   normalizeTransaction, normalizeBudget, normalizeGoal, normalizeProjection,
   isValidTransaction, isValidBudget, isValidGoal,
   getMonthlyTransactions, getInvestmentStats, getInvestmentYields, setInvestmentYield as setYield,
@@ -1474,7 +1481,7 @@ export const useDataStore = defineStore('data', () => {
     date: [
       'date', 'data', 'datalancamento', 'datadelancamento', 'dataoperacao', 'dataefetiva',
       'dataefetivacao', 'datamovimento', 'datadomovimento', 'datatransacao', 'transactiondate',
-      'datetime', 'dataehora', 'datahora', 'dtmovto', 'dtlancamento',
+      'datetime', 'dataehora', 'datahora', 'dtmovto', 'dtlancamento', 'datadecompra', 'datamov', 'releasedate',
     ],
     type: [
       'type', 'tipo', 'tipolancamento', 'tipomovimento', 'tipodemovimento', 'natureza',
@@ -1494,15 +1501,15 @@ export const useDataStore = defineStore('data', () => {
       'nomedofavorecido', 'contraparte', 'beneficiario',
     ],
     amount: [
-      'amount', 'valor', 'valorr', 'valorliquido', 'valoroperacao', 'valorlancamento',
-      'valordomovimento', 'valordatransacao', 'valorfinal', 'montante', 'total', 'valorbrl',
+      'amount', 'valor', 'valorr', 'valorrs', 'valoremr', 'valorliquido', 'valoroperacao', 'valorlancamento',
+      'valordomovimento', 'valordatransacao', 'valorfinal', 'montante', 'total', 'valorbrl', 'transactionnetamount',
     ],
     debit: [
-      'debit', 'debito', 'debitor', 'saida', 'saidas', 'saidar', 'withdrawal',
+      'debit', 'debito', 'debitor', 'debitors', 'saida', 'saidas', 'saidar', 'withdrawal',
       'valorsaida', 'valordebito', 'debitos',
     ],
     credit: [
-      'credit', 'credito', 'creditor', 'entrada', 'entradas', 'entradar', 'deposit',
+      'credit', 'credito', 'creditor', 'creditors', 'entrada', 'entradas', 'entradar', 'deposit',
       'valorentrada', 'valorcredito', 'creditos',
     ],
     recurrence: ['recurrence', 'recorrencia'],
@@ -1820,11 +1827,95 @@ export const useDataStore = defineStore('data', () => {
     return { ok: true, shouldBindSource: false, errors, infos }
   }
 
+  function parseTransactionsFromOfx(ofxText, fileName = 'extrato.ofx') {
+    const parsed = parseOfxStatement(ofxText, fileName)
+    const items = []
+    let skipped = parsed.skipped
+
+    for (const row of parsed.rows) {
+      const rawDesc = row.description
+      const descLower = rawDesc.toLowerCase()
+      const rawAmount = row.rawAmount
+
+      let inferredType = ''
+      let inferredMethod = ''
+      if (parsed.isCreditCard) {
+        if (rawAmount > 0 && (descLower.includes('pagamento recebido') || descLower.includes('pagamento fatura'))) {
+          skipped++
+          continue
+        }
+        inferredType = rawAmount < 0 ? 'despesa' : 'receita'
+        inferredMethod = 'credito'
+      } else {
+        if (rawAmount > 0) inferredType = 'receita'
+        else if (descLower.includes('aplicação') || descLower.includes('aplicacao') || descLower.includes('rdb') || descLower.includes('investimento')) inferredType = 'investimento'
+        else inferredType = 'despesa'
+
+        if (CARD_BILL_REGEX.test(descLower)) inferredMethod = 'transferencia'
+        else if (descLower.includes('pix')) inferredMethod = 'pix'
+        else if (descLower.includes('débito') || descLower.includes('debito')) inferredMethod = 'debito'
+        else if (descLower.includes('crédito') || descLower.includes('credito')) inferredMethod = 'credito'
+        else if (descLower.includes('boleto')) inferredMethod = 'boleto'
+        else if (descLower.includes('transfer') || descLower.includes('ted') || descLower.includes('doc')) inferredMethod = 'transferencia'
+        else inferredMethod = 'pix'
+      }
+
+      let inferredCategory = inferCategoryFromDescription(descLower, { method: inferredMethod, type: inferredType, amount: rawAmount })
+      if (inferredType === 'despesa' && CARD_BILL_REGEX.test(descLower)) {
+        inferredCategory = 'Fatura'
+        if (inferredMethod === 'credito') inferredMethod = 'transferencia'
+      }
+
+      let parsedDate = row.date
+      let inferredInstallments = 0
+      const installmentInfo = extractInstallmentInfo(rawDesc)
+      if (installmentInfo) {
+        inferredInstallments = installmentInfo.total
+        parsedDate = adjustToInstallmentStartDate(parsedDate, installmentInfo)
+      }
+
+      const item = normalizeTransaction({
+        _csvImport: true,
+        id: row.id || '',
+        date: parsedDate,
+        type: inferredType,
+        category: inferredCategory,
+        method: inferredMethod,
+        description: rawDesc,
+        amount: Math.abs(rawAmount),
+        recurrence: 'none',
+        recurrenceEnd: '',
+        installments: inferredInstallments,
+        createdAt: new Date().toISOString(),
+      })
+      if (isValidDate(row.date)) item._csvOriginalDate = row.date
+      isValidTransaction(item) ? items.push(item) : skipped++
+    }
+
+    return {
+      items,
+      skipped,
+      source: parsed.source,
+      knownBalance: parsed.knownBalance,
+      fileName: normalizeString(fileName) || 'extrato.ofx',
+      headers: ['ofx:dtposted', 'ofx:memo', 'ofx:trnamt'],
+      totalRows: parsed.totalRows,
+    }
+  }
+
   function parseTransactionsFromCsv(csvText, fileName = '') {
-    const lines = csvText.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
-    if (lines.length < 2) throw new Error('CSV vazio.')
-    const delimiter = detectCsvDelimiter(lines[0])
-    const headers = parseCsvLine(lines[0], delimiter).map(normalizeHeader)
+    if (isOfxContent(csvText, fileName)) {
+      return parseTransactionsFromOfx(csvText, fileName)
+    }
+
+    const lines = csvText.replace(/^\uFEFF/, '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+    if (lines.length < 1) throw new Error('Arquivo vazio.')
+    const located = locateCsvHeaderRow(lines, CSV_HEADER_ALIASES)
+    const delimiter = located.delimiter
+    const headers = located.headers
+    const dataLines = located.headerless ? lines.slice(located.headerIndex + 1) : lines.slice(located.headerIndex + 1)
+    if (!dataLines.length) throw new Error('Nenhuma linha de movimentação encontrada no arquivo.')
+
     const idx = {
       id: findHeaderIdx(headers, CSV_HEADER_ALIASES.id),
       date: findHeaderIdx(headers, CSV_HEADER_ALIASES.date),
@@ -1852,11 +1943,12 @@ export const useDataStore = defineStore('data', () => {
       const headerPreview = headers.slice(0, 10).join(', ') || '(nenhuma)'
       throw new Error(`Cabecalho CSV invalido. Faltando: ${missing.join(', ')}. Colunas detectadas: ${headerPreview}.`)
     }
-    const source = detectCsvSource(headers, lines.slice(1, 6))
+    const metaBank = detectBankFromMetadata(located.metadataLines, fileName)
+    const source = metaBank || detectCsvSource(headers, dataLines.slice(0, 5))
     const isBankCsv = idx.type < 0 || idx.category < 0 || idx.method < 0
     const isCreditCardCsv = isBankCsv && headers.includes('title')
     const items = []; let skipped = 0
-    lines.slice(1).forEach(line => {
+    dataLines.forEach(line => {
       const cols = parseCsvLine(line, delimiter)
       let rawAmount = idx.amount >= 0 ? parseFlexibleNumber(cols[idx.amount]) : NaN
       if (!Number.isFinite(rawAmount) && (idx.debit >= 0 || idx.credit >= 0)) {
@@ -1867,7 +1959,7 @@ export const useDataStore = defineStore('data', () => {
       }
       const rawDesc = String(cols[idx.description] || '')
       const rawDate = String(cols[idx.date] || '')
-      if (!Number.isFinite(rawAmount) || rawAmount === 0) { skipped++; return }
+      if (isSummaryOrBalanceRow(rawDesc) || !Number.isFinite(rawAmount) || rawAmount === 0) { skipped++; return }
 
       let parsedDate = normalizeCsvDate(rawDate)
       const originalParsedDate = parsedDate
@@ -2214,13 +2306,14 @@ export const useDataStore = defineStore('data', () => {
 
   async function importCsvBatchCore(files, accountId) {
     const list = Array.isArray(files) ? files : [files]
-    const csvFiles = list.filter(file =>
-      file && normalizeString(String(file?.name || '')).toLowerCase().endsWith('.csv')
-    )
-    if (!csvFiles.length) throw new Error('Selecione ao menos um arquivo CSV valido.')
+    const statementFiles = list.filter(file => {
+      const lower = normalizeString(String(file?.name || '')).toLowerCase()
+      return file && (lower.endsWith('.csv') || lower.endsWith('.ofx') || lower.endsWith('.qfx'))
+    })
+    if (!statementFiles.length) throw new Error('Selecione ao menos um arquivo CSV ou OFX valido.')
 
     const parsedByFile = []
-    for (const file of csvFiles) {
+    for (const file of statementFiles) {
       const fileName = normalizeString(String(file?.name || 'arquivo.csv')) || 'arquivo.csv'
       const text = await readFileAsText(file)
       let parsed
@@ -2251,6 +2344,7 @@ export const useDataStore = defineStore('data', () => {
       fileName: entry.parsed.fileName,
       itemCount: entry.parsed.items.length,
       skipped: entry.parsed.skipped || 0,
+      knownBalance: entry.parsed.knownBalance ?? null,
       source: entry.parsed.source || { key: 'unknown', label: 'Origem nao identificada', confidence: 'low' },
     }))
     const parsedByFilePayload = parsedByFile.map(entry => ({
@@ -2264,7 +2358,7 @@ export const useDataStore = defineStore('data', () => {
     return {
       parsed: { items: parsedItems, skipped },
       preview,
-      files: csvFiles,
+      files: statementFiles,
       parsedByFile: parsedByFilePayload,
       fileSummaries,
       sourceSummary,

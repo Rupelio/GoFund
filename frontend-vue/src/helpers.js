@@ -729,6 +729,13 @@ export function parseFlexibleNumber(v) {
     negative = true
     raw = raw.replace(/-\s*$/, '')
   }
+  // Brazilian bank D/C suffixes (e.g. "150,00 D", "200,00 C" from BB / Caixa / Bradesco)
+  if (/\s+d$/i.test(raw)) {
+    negative = true
+    raw = raw.replace(/\s+d$/i, '')
+  } else if (/\s+c$/i.test(raw)) {
+    raw = raw.replace(/\s+c$/i, '')
+  }
 
   raw = raw.replace(/[^\d,.\s]/g, '').replace(/\s+/g, '')
   if (!raw) return NaN
@@ -795,16 +802,36 @@ export function readFileAsText(f) {
   return new Promise((res, rej) => {
     const r = new FileReader()
     r.onerror = () => rej(new Error('Falha ao ler arquivo.'))
-    r.onload = () => res(String(r.result || ''))
-    r.readAsText(f)
+    r.onload = () => {
+      try {
+        const buf = r.result
+        if (buf instanceof ArrayBuffer) {
+          const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(buf)
+          // Santander / Bradesco / BB / Itau frequently export Windows-1252 / ISO-8859-1
+          if (utf8.includes('\uFFFD')) {
+            res(new TextDecoder('windows-1252').decode(buf))
+            return
+          }
+          res(utf8)
+          return
+        }
+        res(String(buf || ''))
+      } catch {
+        res('')
+      }
+    }
+    r.readAsArrayBuffer(f)
   })
 }
 
-// ── CSV Date / Installment Parsing ─────────────────────────
+// ── CSV / OFX Date & Installment Parsing ───────────────────
 export function normalizeCsvDate(rawDate) {
   const text = normalizeString(String(rawDate || ''))
   if (!text) return ''
-  let match = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/)
+  // OFX timestamp: 20261207 or 20261207101400[-3:BRT]
+  let match = text.match(/^(\d{4})(\d{2})(\d{2})(?:\d{4,6})?(?:\[.*\])?$/)
+  if (match) return `${match[1]}-${match[2]}-${match[3]}`
+  match = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/)
   if (match) return `${match[1]}-${match[2]}-${match[3]}`
   match = text.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})(?:\s.*)?$/)
   if (match) return `${match[1]}-${String(Number(match[2])).padStart(2, '0')}-${String(Number(match[3])).padStart(2, '0')}`
@@ -813,6 +840,13 @@ export function normalizeCsvDate(rawDate) {
     const d = String(Number(match[1])).padStart(2, '0')
     const m = String(Number(match[2])).padStart(2, '0')
     return `${match[3]}-${m}-${d}`
+  }
+  match = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2})(?:\s.*)?$/)
+  if (match) {
+    const d = String(Number(match[1])).padStart(2, '0')
+    const m = String(Number(match[2])).padStart(2, '0')
+    const y = Number(match[3]) >= 70 ? `19${match[3]}` : `20${match[3]}`
+    return `${y}-${m}-${d}`
   }
   return text
 }

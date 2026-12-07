@@ -141,16 +141,27 @@
         <div id="instalar-app" class="v2-set-block is-col">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap">
             <div>
-              <strong>Aplicativo no Celular (PWA / Capacitor)</strong>
-              <p v-if="isStandalone">Você já está usando o GoFund em modo aplicativo instalado.</p>
+              <strong>Aplicativo no Celular &amp; Atualizações (OTA)</strong>
+              <p v-if="nativeApp">Versão web instalada: <code class="v2-mono">{{ otaVersion }}</code> • Atualizações de interface chegam automaticamente sem baixar novo APK.</p>
+              <p v-else-if="isStandalone">Você já está usando o GoFund em modo aplicativo instalado.</p>
               <p v-else>Instale na tela inicial agora ou use o app Android nativo (br.com.gofund.app).</p>
             </div>
-            <button v-if="!isStandalone && canPromptInstall" class="v2-btn primary sm" type="button" @click="handlePwaInstall">
-              <AppIcon name="download" :size="14" />
-              <span>Instalar App Agora</span>
-            </button>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap">
+              <button v-if="nativeApp" class="v2-btn soft-primary sm" type="button" :disabled="checkingOta" @click="handleCheckOta">
+                <AppIcon name="refresh" :size="14" />
+                <span>{{ checkingOta ? 'Verificando...' : 'Verificar atualização (OTA)' }}</span>
+              </button>
+              <button v-if="!isStandalone && !nativeApp && canPromptInstall" class="v2-btn primary sm" type="button" @click="handlePwaInstall">
+                <AppIcon name="download" :size="14" />
+                <span>Instalar App Agora</span>
+              </button>
+              <button class="v2-btn sm" type="button" @click="reopenOnboarding">
+                <AppIcon name="sparkles" :size="14" />
+                <span>Assistente Inicial (60s)</span>
+              </button>
+            </div>
           </div>
-          <div v-if="!isStandalone" class="v2-install-tips">
+          <div v-if="!isStandalone && !nativeApp" class="v2-install-tips">
             <p><strong>Android (Chrome):</strong> abra o menu do navegador e toque em <em>Instalar aplicativo</em>.</p>
             <p><strong>iPhone (Safari):</strong> toque em <em>Compartilhar</em> e escolha <em>Adicionar à Tela de Início</em>.</p>
           </div>
@@ -350,6 +361,7 @@ import { useDataStore } from '../stores/data.js'
 import { useAppStore } from '../stores/app.js'
 import { usePwaInstall } from '../composables/usePwaInstall.js'
 import {
+  isNativeApp,
   isNativeAndroid,
   checkNotificationAccess,
   openNotificationAccessSettings,
@@ -358,6 +370,7 @@ import {
   requestPostNotificationsPermission,
   scanActiveNativeNotifications,
 } from '../services/nativeNotifications.js'
+import { checkAndApplyOtaUpdate, getInstalledOtaVersion } from '../services/otaUpdater.js'
 import AppIcon from '../components/AppIcon.vue'
 import { CATEGORY_ICON_CHOICES, getCategoryIconName } from '../utils/categoryIcons.js'
 import { defaultCategoryTypes } from '../helpers.js'
@@ -371,9 +384,28 @@ const { canPromptInstall, isStandalone, installPwa } = usePwaInstall()
 const enabledBanksLocal = ref(['nubank', 'inter', 'itau', 'c6', 'mercadopago'])
 const deletePassword = ref('')
 const deletingAccount = ref(false)
+const nativeApp = isNativeApp()
 const nativeAndroid = isNativeAndroid()
 const nativeAccessGranted = ref(false)
 const nativeDiag = ref(null)
+const checkingOta = ref(false)
+const otaVersion = ref(getInstalledOtaVersion())
+
+async function handleCheckOta() {
+  if (checkingOta.value) return
+  checkingOta.value = true
+  try {
+    const res = await checkAndApplyOtaUpdate({ silent: false })
+    otaVersion.value = getInstalledOtaVersion()
+    app.showMessage(res.message, res.status === 'error' ? 'error' : (res.status === 'updated' ? 'success' : 'info'))
+  } finally {
+    checkingOta.value = false
+  }
+}
+
+function reopenOnboarding() {
+  window.dispatchEvent(new CustomEvent('gofund-open-onboarding'))
+}
 
 async function refreshNativeDiag(doRebind = false) {
   if (!nativeAndroid) return
