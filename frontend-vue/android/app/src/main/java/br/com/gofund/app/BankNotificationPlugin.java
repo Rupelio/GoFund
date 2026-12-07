@@ -66,6 +66,15 @@ public class BankNotificationPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void scanActiveNotifications(PluginCall call) {
+        int count = BankNotificationListener.scanActiveBankNotifications();
+        JSObject res = new JSObject();
+        res.put("connected", count >= 0);
+        res.put("scanned", Math.max(0, count));
+        call.resolve(res);
+    }
+
+    @PluginMethod
     public void getDiagnostics(PluginCall call) {
         Context ctx = getContext();
         SharedPreferences prefs = ctx.getSharedPreferences(

@@ -76,10 +76,32 @@ public class BankNotificationListener extends NotificationListenerService {
     ));
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private static volatile BankNotificationListener activeInstance;
+
+    public static int scanActiveBankNotifications() {
+        BankNotificationListener inst = activeInstance;
+        if (inst == null) return -1;
+        try {
+            StatusBarNotification[] active = inst.getActiveNotifications();
+            if (active == null) return 0;
+            int scanned = 0;
+            for (StatusBarNotification sbn : active) {
+                if (sbn != null && sbn.getPackageName() != null && HARDCODED_BANK_WHITELIST.contains(sbn.getPackageName())) {
+                    inst.onNotificationPosted(sbn);
+                    scanned++;
+                }
+            }
+            return scanned;
+        } catch (Exception e) {
+            Log.w(TAG, "Failed scanning active notifications", e);
+            return -1;
+        }
+    }
 
     @Override
     public void onListenerConnected() {
         super.onListenerConnected();
+        activeInstance = this;
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_CONNECTED, true)
@@ -90,6 +112,9 @@ public class BankNotificationListener extends NotificationListenerService {
     @Override
     public void onListenerDisconnected() {
         super.onListenerDisconnected();
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_CONNECTED, false)
@@ -299,6 +324,9 @@ public class BankNotificationListener extends NotificationListenerService {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         executor.shutdownNow();
     }
 }

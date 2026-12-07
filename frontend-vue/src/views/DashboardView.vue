@@ -136,70 +136,59 @@
 
       <!-- RIGHT COLUMN: Captured Mobile Inbox + AI Assistant Tip + Budget Capsules + Alerts + Category Donut -->
       <div class="v2-dash-col">
-        <!-- Gastos capturados do celular (Caixa de Entrada) -->
-        <section class="v2-card v2-inbox-card">
+        <!-- Gastos capturados do celular (Caixa de Entrada — só aparece quando há capturas pendentes) -->
+        <section v-if="data.inboxItems.length" class="v2-card v2-inbox-card">
           <div class="v2-card-head" style="margin-bottom:0.75rem">
             <div style="display:flex;align-items:center;gap:0.5rem">
               <AppIcon name="bell" :size="16" class="v2-tone-primary" />
-              <h2 class="v2-card-title">Gastos capturados do celular</h2>
+              <h2 class="v2-card-title">Movimentações capturadas do celular</h2>
             </div>
             <div style="display:flex;align-items:center;gap:0.4rem">
               <button type="button" class="v2-icon-btn" title="Atualizar capturas" aria-label="Atualizar capturas" @click="data.fetchInbox()">
                 <AppIcon name="refresh" :size="14" />
               </button>
-              <span v-if="data.inboxCount > 0" class="v2-badge primary">{{ data.inboxCount }} pendente(s)</span>
-              <button v-else type="button" class="v2-btn sm" @click="data.simulateInboxNotification()">
-                <AppIcon name="bell" :size="13" />
-                <span>Simular captura</span>
-              </button>
+              <span class="v2-badge primary">{{ data.inboxCount }} pendente(s)</span>
             </div>
           </div>
 
-          <template v-if="data.inboxItems.length">
-            <div class="v2-inbox-item">
-              <div class="v2-inbox-item-top">
-                <span class="v2-inbox-src">{{ data.inboxItems[0].sourceApp }} • {{ getMethodLabel(data.inboxItems[0].parsedMethod) }}</span>
-                <strong class="v2-mono" :class="data.inboxItems[0].parsedType === 'receita' ? 'v2-tone-green' : 'v2-tone-red'">
-                  {{ data.inboxItems[0].parsedType === 'receita' ? '+' : '-' }} {{ formatCurrency(data.inboxItems[0].parsedAmount) }}
-                </strong>
-              </div>
-              <p class="v2-inbox-desc">{{ data.inboxItems[0].parsedDescription }}</p>
-              <div class="v2-inbox-actions">
-                <button
-                  type="button"
-                  class="v2-btn primary sm"
-                  @click="quickConfirmInbox(data.inboxItems[0])"
-                >
-                  <AppIcon name="check" :size="13" />
-                  <span>Confirmar {{ data.inboxItems[0].suggestedCategory }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="v2-btn soft-primary sm"
-                  @click="data.activeInboxItem = data.inboxItems[0]"
-                >
-                  <AppIcon name="mic" :size="13" />
-                  <span>Classificar / Voz</span>
-                </button>
-                <button
-                  type="button"
-                  class="v2-icon-btn"
-                  title="Ignorar"
-                  aria-label="Ignorar notificação"
-                  @click="data.dismissInboxItem(data.inboxItems[0].id)"
-                >
-                  <AppIcon name="x" :size="14" />
-                </button>
-              </div>
+          <div class="v2-inbox-item">
+            <div class="v2-inbox-item-top">
+              <span class="v2-inbox-src">{{ data.inboxItems[0].sourceApp }} • {{ getMethodLabel(data.inboxItems[0].parsedMethod) }}</span>
+              <strong class="v2-mono" :class="data.inboxItems[0].parsedType === 'receita' ? 'v2-tone-green' : 'v2-tone-red'">
+                {{ data.inboxItems[0].parsedType === 'receita' ? '+' : '-' }} {{ formatCurrency(data.inboxItems[0].parsedAmount) }}
+              </strong>
             </div>
-            <p v-if="data.inboxCount > 1" class="v2-inbox-more">
-              + {{ data.inboxCount - 1 }} outra(s) compra(s) aguardando classificação
-            </p>
-          </template>
-          <p v-else class="v2-inbox-empty">
-            Nenhuma compra pendente. Ative bancos em
-            <button type="button" class="v2-inline-link" @click="router.push({ name: 'settings' })">Configurações</button>
-            ou clique em <strong>Simular captura</strong>.
+            <p class="v2-inbox-desc">{{ data.inboxItems[0].parsedDescription }}</p>
+            <div class="v2-inbox-actions">
+              <button
+                type="button"
+                class="v2-btn primary sm"
+                @click="quickConfirmInbox(data.inboxItems[0])"
+              >
+                <AppIcon name="check" :size="13" />
+                <span>Confirmar {{ data.inboxItems[0].suggestedCategory }}</span>
+              </button>
+              <button
+                type="button"
+                class="v2-btn soft-primary sm"
+                @click="data.activeInboxItem = data.inboxItems[0]"
+              >
+                <AppIcon name="mic" :size="13" />
+                <span>Classificar / Voz</span>
+              </button>
+              <button
+                type="button"
+                class="v2-icon-btn"
+                title="Ignorar"
+                aria-label="Ignorar notificação"
+                @click="data.dismissInboxItem(data.inboxItems[0].id)"
+              >
+                <AppIcon name="x" :size="14" />
+              </button>
+            </div>
+          </div>
+          <p v-if="data.inboxCount > 1" class="v2-inbox-more">
+            + {{ data.inboxCount - 1 }} outra(s) movimentação(ões) aguardando classificação
           </p>
         </section>
 

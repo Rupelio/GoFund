@@ -48,18 +48,14 @@
         <!-- Bank Notification Capture Whitelist -->
         <div class="v2-set-block is-col">
           <div class="v2-set-head-row">
-            <div style="flex:1;min-width:220px">
+            <div style="flex:1;min-width:200px">
               <strong>Captura Automática de Notificações Bancárias</strong>
               <p>O GoFund lê exclusivamente notificações dos bancos habilitados abaixo. Nenhuma mensagem pessoal (WhatsApp/SMS) é lida.</p>
             </div>
-            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;flex-shrink:0">
-              <button v-if="nativeAndroid" type="button" class="v2-btn sm" :class="nativeAccessGranted ? '' : 'primary'" @click="handleNativePermission">
+            <div v-if="nativeAndroid" class="v2-set-head-actions">
+              <button type="button" class="v2-btn sm" :class="nativeAccessGranted ? '' : 'primary'" @click="handleNativePermission">
                 <AppIcon name="shield" :size="14" />
                 <span>{{ nativeAccessGranted ? 'Permissão Android Ativa' : 'Ativar no Android' }}</span>
-              </button>
-              <button type="button" class="v2-btn soft-primary sm" @click="handleSimulateInbox">
-                <AppIcon name="bell" :size="14" />
-                <span>Testar Captura</span>
               </button>
             </div>
           </div>
@@ -67,10 +63,16 @@
           <div v-if="nativeAndroid && nativeDiag" class="v2-diag-box">
             <div class="v2-diag-head">
               <strong>Diagnóstico do Leitor Android</strong>
-              <button type="button" class="v2-btn sm" @click="refreshNativeDiag(true)">
-                <AppIcon name="refresh" :size="13" />
-                <span>Reconectar e Atualizar</span>
-              </button>
+              <div class="v2-diag-actions">
+                <button type="button" class="v2-btn sm" @click="handleScanActiveBar">
+                  <AppIcon name="bell" :size="13" />
+                  <span>Ler barra agora</span>
+                </button>
+                <button type="button" class="v2-btn sm" @click="refreshNativeDiag(true)">
+                  <AppIcon name="refresh" :size="13" />
+                  <span>Reconectar</span>
+                </button>
+              </div>
             </div>
             <div class="v2-diag-pills">
               <span class="v2-badge" :class="nativeDiag.granted ? 'green' : 'red'">
@@ -354,6 +356,7 @@ import {
   getNativeNotificationDiagnostics,
   rebindNativeNotificationListener,
   requestPostNotificationsPermission,
+  scanActiveNativeNotifications,
 } from '../services/nativeNotifications.js'
 import AppIcon from '../components/AppIcon.vue'
 import { CATEGORY_ICON_CHOICES, getCategoryIconName } from '../utils/categoryIcons.js'
@@ -428,8 +431,22 @@ async function saveBankWhitelist() {
   await refreshNativeDiag(false)
 }
 
-async function handleSimulateInbox() {
-  await data.simulateInboxNotification()
+async function handleScanActiveBar() {
+  const res = await scanActiveNativeNotifications()
+  if (!res.connected) {
+    app.showMessage('Serviço ainda desconectado. Toque em Reconectar ou verifique a permissão.', 'info')
+    return
+  }
+  setTimeout(async () => {
+    await data.fetchInbox()
+    await refreshNativeDiag(false)
+  }, 1200)
+  app.showMessage(
+    res.scanned > 0
+      ? `${res.scanned} notificação(ões) bancária(s) verificada(s) na barra.`
+      : 'Nenhuma notificação bancária ativa na barra agora.',
+    'info',
+  )
 }
 
 async function copyInboxToken() {
@@ -719,6 +736,13 @@ async function deleteCategory(c) {
   justify-content: space-between;
   gap: 0.75rem;
   flex-wrap: wrap;
+}
+.v2-set-head-actions,
+.v2-diag-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 .v2-diag-box {
   padding: 0.8rem 0.9rem;

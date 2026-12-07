@@ -72,6 +72,16 @@ export async function getNativeNotificationDiagnostics() {
   }
 }
 
+export async function scanActiveNativeNotifications() {
+  if (!isNativeAndroid()) return { connected: false, scanned: 0 }
+  try {
+    const res = await BankNotificationBridge.scanActiveNotifications()
+    return { connected: Boolean(res?.connected), scanned: Number(res?.scanned || 0) }
+  } catch {
+    return { connected: false, scanned: 0 }
+  }
+}
+
 export async function syncNativeNotificationConfig({ token, enabledPackages, captureEnabled = true } = {}) {
   if (!isNativeAndroid()) return false
   try {
