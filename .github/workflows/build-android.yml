@@ -64,13 +64,14 @@ jobs:
             echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+          KEYSTORE_ABS="$(pwd)/app/release.keystore"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_ABS"
           ./gradlew assembleRelease bundleRelease \
-            -Pandroid.injected.signing.store.file=release.keystore \
+            -Pandroid.injected.signing.store.file="$KEYSTORE_ABS" \
             -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
             -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
             -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
-          rm -f app/release.keystore
+          rm -f "$KEYSTORE_ABS"
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload Signed Release APK (fixed signature — updates without losing permissions)
