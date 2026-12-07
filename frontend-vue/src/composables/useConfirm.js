@@ -8,6 +8,7 @@ const visible = ref(false)
 const title = ref('Confirmar ação')
 const message = ref('')
 const tone = ref('') // '' | 'danger'
+const confirmLabel = ref('Confirmar')
 let _resolve = null
 
 export function useConfirm() {
@@ -22,6 +23,7 @@ export function useConfirm() {
     title.value = opts.title || 'Confirmar ação'
     message.value = opts.message || ''
     tone.value = opts.tone || ''
+    confirmLabel.value = opts.confirmLabel || 'Confirmar'
     visible.value = true
     return new Promise((resolve) => { _resolve = resolve })
   }
@@ -43,6 +45,7 @@ export function useConfirm() {
     title: readonly(title),
     message: readonly(message),
     tone: readonly(tone),
+    confirmLabel: readonly(confirmLabel),
     confirm,
     accept,
     cancel,

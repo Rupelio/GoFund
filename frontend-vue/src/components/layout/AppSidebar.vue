@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth.js'
 import { useAppStore } from '../../stores/app.js'
+import { useDataStore } from '../../stores/data.js'
 import { usePwaInstall } from '../../composables/usePwaInstall.js'
 import AppIcon from '../AppIcon.vue'
 
@@ -10,6 +11,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const app = useAppStore()
+const data = useDataStore()
 const { canPromptInstall, isStandalone, installPwa } = usePwaInstall()
 
 const currentPage = computed(() => route.name)
@@ -102,6 +104,7 @@ function logout() {
         >
           <AppIcon :name="item.icon" :size="17" />
           <span>{{ item.label }}</span>
+          <span v-if="item.name === 'dashboard' && data.inboxCount > 0" class="v2-nav-badge">{{ data.inboxCount }}</span>
         </a>
       </div>
 

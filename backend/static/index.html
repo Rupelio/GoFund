@@ -2,16 +2,73 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#5e7fff" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#4F46E5" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="GoFund" />
-    <meta name="description" content="GoFund — Gestão financeira pessoal, orçamentos, metas e Assistente Financeiro IA">
-    <meta property="og:title" content="GoFund — Gestão Financeira Inteligente" />
-    <meta property="og:description" content="Gestão financeira pessoal, orçamentos mensais e semanais, metas e Assistente Financeiro IA." />
-    <meta property="og:image" content="/og-image.jpg" />
+    <title>GoFund — Gestão Financeira Pessoal, Orçamentos, IA e Taxas BCB</title>
+    <meta name="description" content="Saiba exatamente quanto você pode gastar hoje sem planilhas. Unifique contas, cartões, orçamentos mensais e semanais, metas, Assistente IA e investimentos com Selic e CDI oficiais do Banco Central." />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://www.gofund.com.br/" />
+
+    <!-- Open Graph / Social Sharing -->
+    <meta property="og:site_name" content="GoFund" />
+    <meta property="og:title" content="GoFund — Saiba exatamente quanto você pode gastar hoje" />
+    <meta property="og:description" content="Gestão financeira pessoal sem planilhas: extrato por dia, orçamentos mensais e semanais, Assistente IA 'Posso gastar?', captura mobile e Selic/CDI oficiais do Banco Central." />
+    <meta property="og:url" content="https://www.gofund.com.br/" />
+    <meta property="og:image" content="https://www.gofund.com.br/og-image.jpg" />
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="pt_BR" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="GoFund — Gestão Financeira Pessoal Inteligente" />
+    <meta name="twitter:description" content="Contas, cartões, orçamentos, metas, Assistente IA e projeções com taxas oficiais do Banco Central." />
+    <meta name="twitter:image" content="https://www.gofund.com.br/og-image.jpg" />
+
+    <!-- Structured Data (JSON-LD) for Google Search -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "name": "GoFund",
+            "url": "https://www.gofund.com.br/",
+            "logo": "https://www.gofund.com.br/logo-mark.png"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "GoFund",
+            "applicationCategory": "FinanceApplication",
+            "operatingSystem": "Web, Android, iOS",
+            "url": "https://www.gofund.com.br/",
+            "inLanguage": "pt-BR",
+            "description": "Aplicativo de gestão financeira pessoal com extrato por dia, orçamentos mensais e semanais, metas, investimentos com taxas oficiais do Banco Central e Assistente Financeiro IA.",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "BRL"
+            }
+          }
+        ]
+      }
+    </script>
+
+    <!-- Prevent theme flash: honor saved preference or OS prefers-color-scheme -->
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('gf_theme');
+          var mode = (saved === 'dark' || saved === 'light')
+            ? saved
+            : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          document.documentElement.setAttribute('data-theme', mode);
+        } catch (e) {}
+      })();
+    </script>
+
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64.png" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
@@ -24,11 +81,10 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
-    <title>GoFund — Gestão Financeira</title>
-    <script type="module" crossorigin src="/assets/index-udx-gYXW.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BxNxrlSQ.css">
+    <script type="module" crossorigin src="/assets/index-BxwKhscy.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-GGLCtHlg.css">
   </head>
-  <body data-theme="dark">
+  <body>
     <div id="app"></div>
   </body>
 </html>

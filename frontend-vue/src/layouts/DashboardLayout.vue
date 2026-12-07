@@ -9,7 +9,9 @@ import { formatCurrency } from '../helpers.js'
 import AppSidebar from '../components/layout/AppSidebar.vue'
 import AppTopbar from '../components/layout/AppTopbar.vue'
 import AssistantWidget from '../components/AssistantWidget.vue'
+import InboxClassifyModal from '../components/InboxClassifyModal.vue'
 import AppIcon from '../components/AppIcon.vue'
+import LandingView from '../views/LandingView.vue'
 
 const showMoreSheet = ref(false)
 const moreNavItems = [
@@ -45,7 +47,7 @@ const data = useDataStore()
 const app = useAppStore()
 const router = useRouter()
 const route = useRoute()
-const { visible: confirmVisible, title: confirmTitle, message: confirmMessage, tone: confirmTone, confirm: showConfirm, accept: confirmAccept, cancel: confirmCancel } = useConfirm()
+const { visible: confirmVisible, title: confirmTitle, message: confirmMessage, tone: confirmTone, confirmLabel, confirm: showConfirm, accept: confirmAccept, cancel: confirmCancel } = useConfirm()
 provide('confirm', showConfirm)
 provide('triggerCsvImport', () => triggerCsvImport())
 
@@ -141,7 +143,10 @@ async function loadInitialData() {
     return
   }
   showGlobalLoader.value = false
-  if (res?.ok) return
+  if (res?.ok) {
+    data.fetchInbox()
+    return
+  }
   if (res?.unauthorized) {
     auth.clearAuth()
     router.push({ name: 'login' })
@@ -154,8 +159,14 @@ function handleBeforeUnload() {
   isPageUnloading = true
 }
 
+const isPublicLanding = computed(() => !auth.isAuthenticated && route.name === 'dashboard')
+
 onMounted(async () => {
   window.addEventListener('beforeunload', handleBeforeUnload)
+  if (!auth.isAuthenticated) {
+    showGlobalLoader.value = false
+    return
+  }
   await loadInitialData()
 })
 
@@ -498,8 +509,11 @@ async function undoLastImportBatch() {
 </script>
 
 <template>
+  <!-- Public Landing Page at "/" when visitor is not authenticated -->
+  <LandingView v-if="isPublicLanding" />
+
   <!-- Global Loader -->
-  <div v-if="showGlobalLoader" class="global-loader">
+  <div v-else-if="showGlobalLoader" class="global-loader">
     <div class="loader-spinner"></div>
     <p>Carregando dados…</p>
   </div>
@@ -630,6 +644,9 @@ async function undoLastImportBatch() {
 
     <!-- Floating AI Chatbot Widget (available across all pages) -->
     <AssistantWidget />
+
+    <!-- Global Bank Notification Quick-Classification Sheet -->
+    <InboxClassifyModal />
 
     <!-- Drop Zone Overlay -->
     <div v-if="showDropZone" class="dialog-backdrop" style="display:flex;align-items:center;justify-content:center;pointer-events:none">
@@ -818,8 +835,13 @@ async function undoLastImportBatch() {
           <p style="white-space: pre-line;">{{ confirmMessage }}</p>
         </div>
         <footer class="dialog-footer">
-          <button class="btn ghost tiny" type="button" @click="confirmCancel">Cancelar</button>
-          <button class="btn primary tiny" :class="{ 'dialog-ok-danger': confirmTone === 'danger' }" type="button" @click="confirmAccept">Confirmar</button>
+          <button class="v2-btn sm" type="button" @click="confirmCancel">Cancelar</button>
+          <button
+            class="v2-btn sm"
+            :class="confirmTone === 'danger' ? 'danger-solid' : 'primary'"
+            type="button"
+            @click="confirmAccept"
+          >{{ confirmLabel || 'Confirmar' }}</button>
         </footer>
       </section>
     </div>

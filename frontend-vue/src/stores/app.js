@@ -1,6 +1,21 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
+function getSystemPreferredTheme() {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  }
+  return 'light'
+}
+
+function applyThemeToDom(mode) {
+  if (typeof document === 'undefined') return
+  document.documentElement.setAttribute('data-theme', mode)
+  if (document.body) {
+    document.body.setAttribute('data-theme', mode)
+  }
+}
+
 export const useAppStore = defineStore('app', () => {
   // Current month in YYYY-MM format
   const now = new Date()
@@ -8,9 +23,13 @@ export const useAppStore = defineStore('app', () => {
     `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
   )
 
-  // Theme (default Light Editorial, toggleable to Dark Obsidian)
-  const theme = ref(localStorage.getItem('gf_theme') || 'light')
-  const neutralizeInternalTransfersInKpis = ref(localStorage.getItem('gf_kpi_neutralize_internal_transfers') === '1')
+  // Theme: respect saved manual preference, otherwise follow user's OS color scheme
+  const savedTheme = typeof localStorage !== 'undefined' ? localStorage.getItem('gf_theme') : null
+  const themeSource = ref(savedTheme === 'dark' || savedTheme === 'light' ? 'manual' : 'system')
+  const theme = ref(savedTheme === 'dark' || savedTheme === 'light' ? savedTheme : getSystemPreferredTheme())
+  const neutralizeInternalTransfersInKpis = ref(
+    typeof localStorage !== 'undefined' && localStorage.getItem('gf_kpi_neutralize_internal_transfers') === '1'
+  )
 
   // Sidebar collapsed (mobile) & global new-transaction drawer trigger
   const sidebarOpen = ref(false)
@@ -45,11 +64,18 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function setTheme(mode) {
+    if (mode === 'system') {
+      themeSource.value = 'system'
+      localStorage.removeItem('gf_theme')
+      theme.value = getSystemPreferredTheme()
+      applyThemeToDom(theme.value)
+      return
+    }
     const next = mode === 'dark' ? 'dark' : 'light'
+    themeSource.value = 'manual'
     theme.value = next
     localStorage.setItem('gf_theme', next)
-    document.documentElement.setAttribute('data-theme', next)
-    document.body.setAttribute('data-theme', next)
+    applyThemeToDom(next)
   }
 
   function toggleTheme() {
@@ -88,12 +114,23 @@ export const useAppStore = defineStore('app', () => {
     messageTimer = setTimeout(() => { message.value = '' }, duration)
   }
 
-  // Initialize theme on load
-  document.documentElement.setAttribute('data-theme', theme.value)
-  document.body.setAttribute('data-theme', theme.value)
+  // Initialize theme immediately & react to OS theme changes when in 'system' mode
+  applyThemeToDom(theme.value)
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onOsChange = (e) => {
+      if (themeSource.value === 'system') {
+        theme.value = e.matches ? 'dark' : 'light'
+        applyThemeToDom(theme.value)
+      }
+    }
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onOsChange)
+    }
+  }
 
   return {
-    currentMonth, theme, sidebarOpen, neutralizeInternalTransfersInKpis,
+    currentMonth, theme, themeSource, sidebarOpen, neutralizeInternalTransfersInKpis,
     message, messageType, monthLabel, newTransactionSignal, pendingNewTransaction,
     prevMonth, nextMonth, setMonth,
     setNeutralizeInternalTransfersInKpis,

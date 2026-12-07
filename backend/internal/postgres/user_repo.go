@@ -126,3 +126,15 @@ func (r *UserRepo) UpdatePassword(ctx context.Context, userID, newPassword strin
 	)
 	return err
 }
+
+// Delete permanently removes a user account and all cascading user data (LGPD / App Stores).
+func (r *UserRepo) Delete(ctx context.Context, userID string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}

@@ -3,11 +3,13 @@ package handler
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"gestao/backend/internal/postgres"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // HealthHandler provides a health check endpoint.
@@ -90,4 +92,43 @@ func (h *MeHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	WriteJSON(w, http.StatusOK, dto)
+}
+
+// DeleteMe permanently deletes the authenticated user account after verifying their current password.
+func (h *MeHandler) DeleteMe(w http.ResponseWriter, r *http.Request) {
+	user, ok := MustCurrentUser(w, r)
+	if !ok {
+		return
+	}
+
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := DecodeJSON(r, &req); err != nil {
+		WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Password) == "" {
+		WriteError(w, http.StatusBadRequest, "password is required to delete account")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), h.queryTimeout)
+	defer cancel()
+
+	hash, err := h.users.GetPasswordHash(ctx, user.ID)
+	if err != nil {
+		WriteError(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
+		WriteError(w, http.StatusUnauthorized, "senha atual incorreta")
+		return
+	}
+
+	if err := h.users.Delete(ctx, user.ID); err != nil {
+		WriteError(w, http.StatusInternalServerError, "could not delete account")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

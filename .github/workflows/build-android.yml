@@ -1,0 +1,92 @@
+name: Build Android APK & AAB (Capacitor)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend-vue/**'
+      - '.github/workflows/build-android.yml'
+
+concurrency:
+  group: build-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-build:
+    name: Build GoFund Android (br.com.gofund.app)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend-vue/package-lock.json
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install frontend dependencies
+        working-directory: frontend-vue
+        run: npm ci
+
+      - name: Build Vue mobile bundle & sync Capacitor Android
+        working-directory: frontend-vue
+        env:
+          VITE_API_URL: https://gestao-api.fly.dev
+        run: |
+          npm run build:mobile
+          npx cap sync android
+
+      - name: Assemble Debug APK
+        working-directory: frontend-vue/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload GoFund Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoFund-android-debug-apk
+          path: frontend-vue/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+      - name: Assemble Signed Release AAB (when Keystore secrets are configured)
+        id: release-aab
+        working-directory: frontend-vue/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "No Android release keystore configured; skipping signed AAB build."
+            echo "built=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+          ./gradlew bundleRelease \
+            -Pandroid.injected.signing.store.file=release.keystore \
+            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Signed Release AAB artifact
+        if: steps.release-aab.outputs.built == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoFund-android-release-aab
+          path: frontend-vue/android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 30

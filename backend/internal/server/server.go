@@ -44,6 +44,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
 	tokenRepo := postgres.NewTokenRepo(pool)
 	importJobRepo := postgres.NewImportJobRepo(pool)
 	guardianRepo := postgres.NewGuardianRepo(pool)
+	inboxRepo := postgres.NewInboxRepo(pool)
 
 	// ── Email sender ────────────────────────────────────────
 	emailSender := email.NewSender(email.Config{
@@ -79,6 +80,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
 	summaryH := handler.NewSummaryHandler(txnRepo, emailSender, timeout)
 	assistantSvc := guardian.NewService(guardianRepo, cfg, nil)
 	assistantH := handler.NewGuardianHandler(assistantSvc, timeout)
+	inboxH := handler.NewInboxHandler(inboxRepo, txnRepo, accRepo, auth, timeout)
 
 	// ── Router ───────────────────────────────────────────────
 	r := chi.NewRouter()
@@ -119,16 +121,33 @@ func New(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
 			lg.Post("/log", logH.Handle)
 		})
 
+		// Bank notification ingest (supports Bearer JWT or X-Inbox-Token for iOS Shortcuts)
+		api.Group(func(ing chi.Router) {
+			ing.Use(apiLimiter.Limit)
+			ing.Post("/inbox/ingest", inboxH.Ingest)
+		})
+
 		// Authenticated routes
 		api.Group(func(priv chi.Router) {
 			priv.Use(auth.Middleware)
 			priv.Use(apiLimiter.Limit)
 
 			priv.Get("/me", meH.Handle)
+			priv.Delete("/me", meH.DeleteMe)
 			priv.Get("/bootstrap", bootstrapH.Handle)
 			priv.Get("/market/rates", marketRatesH.GetBrazilRates)
 			priv.Put("/auth/password", authH.ChangePassword)
 			priv.Post("/summary/send", summaryH.SendMonthlySummary)
+
+			priv.Route("/inbox", func(ri chi.Router) {
+				ri.Get("/", inboxH.List)
+				ri.Post("/{id}/confirm", inboxH.Confirm)
+				ri.Post("/{id}/dismiss", inboxH.Dismiss)
+				ri.Get("/settings", inboxH.GetSettings)
+				ri.Put("/settings", inboxH.UpdateSettings)
+				ri.Post("/token/rotate", inboxH.RotateToken)
+				ri.Post("/test", inboxH.SimulateTest)
+			})
 
 			priv.Route("/transactions", func(rt chi.Router) {
 				rt.Get("/", txnH.List)

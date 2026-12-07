@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Allow: /apresentacao
+Allow: /privacidade
+Allow: /termos
+Disallow: /api/
+
+Sitemap: https://www.gofund.com.br/sitemap.xml

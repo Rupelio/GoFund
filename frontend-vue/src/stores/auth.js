@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authApi } from '../api/auth.js'
 import { fetchBootstrap } from '../api/bootstrap.js'
+import { clearNativeNotificationConfig } from '../services/nativeNotifications.js'
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref(localStorage.getItem('gf_token') || '')
@@ -25,6 +26,7 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
     localStorage.removeItem('gf_token')
     localStorage.removeItem('gf_user')
+    clearNativeNotificationConfig()
   }
 
   function translateAuthError(message, fallback) {

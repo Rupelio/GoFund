@@ -19,34 +19,101 @@
     <section class="v2-card v2-settings-content">
       <!-- 1. Aparência & App Mobile -->
       <template v-if="activeSection === 'mobile'">
-        <h2 class="v2-card-title">Aparência e App Mobile</h2>
+        <h2 class="v2-card-title">Notificações, Aparência e App Mobile</h2>
         <p class="v2-card-sub" style="margin-bottom:1.1rem">
-          Alterne entre Modo Claro e Modo Escuro e configure a instalação no celular.
+          Configure a captura automática de notificações bancárias (Android/iPhone) e o tema do sistema.
         </p>
 
         <div class="v2-set-block">
           <div>
             <strong>Aparência do Sistema</strong>
-            <p>Alterne instantaneamente entre Claro (Editorial) e Escuro (Obsidian).</p>
+            <p>Acompanhe automaticamente o tema do seu dispositivo ou escolha manualmente.</p>
           </div>
-          <div style="display:flex;gap:0.45rem">
-            <button type="button" class="v2-btn sm" :class="{ primary: app.theme === 'light' }" @click="app.setTheme('light')">
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap">
+            <button type="button" class="v2-btn sm" :class="{ primary: app.themeSource === 'system' }" @click="app.setTheme('system')">
+              <AppIcon name="smartphone" :size="14" />
+              <span>Sistema</span>
+            </button>
+            <button type="button" class="v2-btn sm" :class="{ primary: app.themeSource === 'manual' && app.theme === 'light' }" @click="app.setTheme('light')">
               <AppIcon name="sun" :size="14" />
               <span>Claro</span>
             </button>
-            <button type="button" class="v2-btn sm" :class="{ primary: app.theme === 'dark' }" @click="app.setTheme('dark')">
+            <button type="button" class="v2-btn sm" :class="{ primary: app.themeSource === 'manual' && app.theme === 'dark' }" @click="app.setTheme('dark')">
               <AppIcon name="moon" :size="14" />
               <span>Escuro</span>
             </button>
           </div>
         </div>
 
-        <div id="instalar-app" class="v2-set-block" style="flex-direction:column;align-items:stretch">
+        <!-- Bank Notification Capture Whitelist -->
+        <div class="v2-set-block is-col">
+          <div class="v2-set-head-row">
+            <div style="flex:1;min-width:220px">
+              <strong>Captura Automática de Notificações Bancárias</strong>
+              <p>O GoFund lê exclusivamente notificações dos bancos habilitados abaixo. Nenhuma mensagem pessoal (WhatsApp/SMS) é lida.</p>
+            </div>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;flex-shrink:0">
+              <button v-if="nativeAndroid" type="button" class="v2-btn sm" :class="nativeAccessGranted ? '' : 'primary'" @click="handleNativePermission">
+                <AppIcon name="shield" :size="14" />
+                <span>{{ nativeAccessGranted ? 'Permissão Android Ativa' : 'Ativar no Android' }}</span>
+              </button>
+              <button type="button" class="v2-btn soft-primary sm" @click="handleSimulateInbox">
+                <AppIcon name="bell" :size="14" />
+                <span>Testar Captura</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="v2-banks-grid">
+            <button
+              v-for="bank in data.supportedBanks"
+              :key="bank.id"
+              type="button"
+              class="v2-bank-toggle"
+              :class="{ active: enabledBanksLocal.includes(bank.id) }"
+              @click="toggleBank(bank.id)"
+            >
+              <div class="v2-bank-meta">
+                <strong>{{ bank.name }}</strong>
+                <small class="v2-mono">{{ bank.packageName }}</small>
+              </div>
+              <span class="v2-badge" :class="enabledBanksLocal.includes(bank.id) ? 'green' : ''">
+                {{ enabledBanksLocal.includes(bank.id) ? 'Ativo' : 'Inativo' }}
+              </span>
+            </button>
+          </div>
+
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+            <button type="button" class="v2-btn primary sm" @click="saveBankWhitelist">
+              <AppIcon name="check" :size="14" />
+              <span>Salvar bancos habilitados</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- iPhone Apple Pay Shortcut -->
+        <div class="v2-set-block is-col" style="gap:0.65rem">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap">
+            <div>
+              <strong>Atalho iPhone (Apple Pay / Carteira)</strong>
+              <p>Envie compras do Apple Pay direto para sua Caixa de Entrada via header <code class="v2-mono">X-Inbox-Token</code>.</p>
+            </div>
+            <div style="display:flex;gap:0.4rem">
+              <button v-if="data.inboxSettings?.inboxToken" type="button" class="v2-btn sm" @click="copyInboxToken">Copiar token</button>
+              <button type="button" class="v2-btn sm" @click="data.rotateInboxToken()">Gerar novo token</button>
+            </div>
+          </div>
+          <div v-if="data.inboxSettings?.inboxToken" class="v2-token-box v2-mono">
+            POST https://gestao-api.fly.dev/api/inbox/ingest • X-Inbox-Token: {{ data.inboxSettings.inboxToken }}
+          </div>
+        </div>
+
+        <div id="instalar-app" class="v2-set-block is-col">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap">
             <div>
               <strong>Aplicativo no Celular (PWA / Capacitor)</strong>
               <p v-if="isStandalone">Você já está usando o GoFund em modo aplicativo instalado.</p>
-              <p v-else>Instale na tela inicial agora ou prepare a captura automática de notificações bancárias.</p>
+              <p v-else>Instale na tela inicial agora ou use o app Android nativo (br.com.gofund.app).</p>
             </div>
             <button v-if="!isStandalone && canPromptInstall" class="v2-btn primary sm" type="button" @click="handlePwaInstall">
               <AppIcon name="download" :size="14" />
@@ -215,24 +282,140 @@
             <span>Apagar Todas as Movimentações</span>
           </button>
         </div>
+
+        <div class="v2-danger-box" style="margin-top:1rem">
+          <div style="display:flex;align-items:flex-start;gap:0.65rem">
+            <AppIcon name="shield" :size="20" class="v2-tone-red" />
+            <div>
+              <strong style="color:var(--v2-text)">Excluir minha conta permanentemente (LGPD)</strong>
+              <p style="margin:0.25rem 0 0;font-size:0.83rem;color:var(--v2-text-2)">
+                Apaga sua conta de usuário e todos os registros associados (movimentações, contas, orçamentos, metas, ativos e histórico). Esta ação não pode ser desfeita.
+              </p>
+            </div>
+          </div>
+          <form class="v2-del-account-form" @submit.prevent="handleDeleteAccount">
+            <input
+              v-model="deletePassword"
+              type="password"
+              required
+              minlength="6"
+              placeholder="Confirme sua senha atual"
+              autocomplete="current-password"
+            />
+            <button class="v2-btn danger" type="submit" :disabled="deletingAccount">
+              <AppIcon name="trash" :size="15" />
+              <span>{{ deletingAccount ? 'Excluindo...' : 'Excluir Minha Conta' }}</span>
+            </button>
+          </form>
+        </div>
       </template>
     </section>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, inject } from 'vue'
+import { ref, computed, inject, onMounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useDataStore } from '../stores/data.js'
 import { useAppStore } from '../stores/app.js'
 import { usePwaInstall } from '../composables/usePwaInstall.js'
+import { isNativeAndroid, checkNotificationAccess, openNotificationAccessSettings } from '../services/nativeNotifications.js'
 import AppIcon from '../components/AppIcon.vue'
 import { CATEGORY_ICON_CHOICES, getCategoryIconName } from '../utils/categoryIcons.js'
 import { defaultCategoryTypes } from '../helpers.js'
 
+const router = useRouter()
 const data = useDataStore()
 const app = useAppStore()
 const confirm = inject('confirm')
 const { canPromptInstall, isStandalone, installPwa } = usePwaInstall()
+
+const enabledBanksLocal = ref(['nubank', 'inter', 'itau', 'c6', 'mercadopago'])
+const deletePassword = ref('')
+const deletingAccount = ref(false)
+const nativeAndroid = isNativeAndroid()
+const nativeAccessGranted = ref(false)
+
+onMounted(async () => {
+  const s = await data.fetchInboxSettings()
+  if (Array.isArray(s?.enabledBanks)) {
+    enabledBanksLocal.value = [...s.enabledBanks]
+  }
+  if (nativeAndroid) {
+    const status = await checkNotificationAccess()
+    nativeAccessGranted.value = status.granted
+  }
+})
+
+async function handleNativePermission() {
+  const ok = await confirm({
+    title: 'Permissão de Acesso às Notificações (Android)',
+    message: 'Para registrar seus gastos automaticamente, o GoFund precisa ler apenas notificações dos aplicativos bancários autorizados na lista abaixo. Mensagens pessoais (WhatsApp, SMS, redes sociais) são ignoradas localmente no aparelho e nunca são enviadas ao servidor.',
+    confirmLabel: 'Abrir Configurações do Android',
+    tone: 'info',
+  })
+  if (!ok) return
+  await openNotificationAccessSettings()
+  setTimeout(async () => {
+    const status = await checkNotificationAccess()
+    nativeAccessGranted.value = status.granted
+  }, 1500)
+}
+
+watch(() => data.inboxSettings, (s) => {
+  if (Array.isArray(s?.enabledBanks)) {
+    enabledBanksLocal.value = [...s.enabledBanks]
+  }
+})
+
+function toggleBank(bankId) {
+  if (enabledBanksLocal.value.includes(bankId)) {
+    enabledBanksLocal.value = enabledBanksLocal.value.filter(b => b !== bankId)
+  } else {
+    enabledBanksLocal.value = [...enabledBanksLocal.value, bankId]
+  }
+}
+
+async function saveBankWhitelist() {
+  await data.saveInboxSettings({
+    captureEnabled: true,
+    enabledBanks: enabledBanksLocal.value,
+  })
+}
+
+async function handleSimulateInbox() {
+  await data.simulateInboxNotification()
+}
+
+async function copyInboxToken() {
+  const tok = data.inboxSettings?.inboxToken
+  if (!tok) return
+  try {
+    await navigator.clipboard.writeText(tok)
+    app.showMessage('Token copiado para a área de transferência.', 'success')
+  } catch {
+    app.showMessage('Não foi possível copiar automaticamente.', 'info')
+  }
+}
+
+async function handleDeleteAccount() {
+  if (!deletePassword.value || deletingAccount.value) return
+  const ok = await confirm({
+    title: 'Excluir conta permanentemente?',
+    message: 'Todos os seus dados financeiros serão apagados de forma irreversível. Deseja continuar?',
+    confirmLabel: 'Excluir conta',
+    tone: 'danger',
+  })
+  if (!ok) return
+  deletingAccount.value = true
+  try {
+    const deleted = await data.deleteMyAccount(deletePassword.value)
+    if (deleted) router.push('/')
+  } finally {
+    deletingAccount.value = false
+    deletePassword.value = ''
+  }
+}
 
 const activeSection = ref('mobile')
 const sections = [
@@ -477,4 +660,65 @@ async function deleteCategory(c) {
   gap: 0.9rem;
   align-items: flex-start;
 }
+.v2-set-block.is-col {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0.85rem;
+}
+.v2-set-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.v2-banks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+  grid-auto-rows: max-content;
+  align-items: start;
+  gap: 0.55rem;
+  width: 100%;
+}
+.v2-bank-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding: 0.65rem 0.8rem;
+  height: auto;
+  min-height: 58px;
+  width: 100%;
+  border-radius: 11px;
+  border: 1px solid var(--v2-border);
+  background: var(--v2-surface);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.v2-bank-toggle:hover { background: var(--v2-surface-hover); }
+.v2-bank-toggle.active { border-color: var(--v2-green); }
+.v2-bank-meta { min-width: 0; flex: 1; }
+.v2-bank-toggle strong { display: block; font-size: 0.83rem; line-height: 1.25; color: var(--v2-text); }
+.v2-bank-toggle small { display: block; font-size: 0.68rem; line-height: 1.3; color: var(--v2-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-token-box {
+  padding: 0.65rem 0.8rem;
+  border-radius: 10px;
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-border);
+  font-size: 0.74rem;
+  color: var(--v2-text-2);
+  word-break: break-all;
+}
+.v2-del-account-form {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  width: 100%;
+  max-width: 460px;
+}
+.v2-del-account-form input { flex: 1; min-width: 200px; }
 </style>

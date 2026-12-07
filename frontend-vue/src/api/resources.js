@@ -72,6 +72,36 @@ export const marketRatesApi = {
   },
 }
 
+export const inboxApi = {
+  list(token) {
+    return api.get('/api/inbox', { token })
+  },
+  confirm(token, id, payload) {
+    return api.post(`/api/inbox/${encodeURIComponent(id)}/confirm`, payload, { token })
+  },
+  dismiss(token, id) {
+    return api.post(`/api/inbox/${encodeURIComponent(id)}/dismiss`, undefined, { token })
+  },
+  getSettings(token) {
+    return api.get('/api/inbox/settings', { token })
+  },
+  updateSettings(token, payload) {
+    return api.put('/api/inbox/settings', payload, { token })
+  },
+  rotateToken(token) {
+    return api.post('/api/inbox/token/rotate', undefined, { token })
+  },
+  simulateTest(token) {
+    return api.post('/api/inbox/test', undefined, { token })
+  },
+}
+
+export const profileApi = {
+  deleteAccount(token, password) {
+    return api.del('/api/me', { token, body: { password } })
+  },
+}
+
 export const investmentsApi = {
   searchMarket(token, query, limit = 10) {
     return api.get('/api/investments/market/search', {

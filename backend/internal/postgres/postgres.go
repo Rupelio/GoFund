@@ -342,6 +342,33 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		 FROM assistant_settings
 		 WHERE api_key <> ''
 		 ON CONFLICT (user_id, provider) DO NOTHING`,
+		// Mobile notification inbox (automatic bank capture + per-user webhook token)
+		`CREATE TABLE IF NOT EXISTS pending_notifications (
+			id UUID PRIMARY KEY,
+			user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			source_app TEXT NOT NULL DEFAULT 'Banco',
+			raw_title TEXT NOT NULL DEFAULT '',
+			raw_body TEXT NOT NULL DEFAULT '',
+			parsed_amount NUMERIC(12,2) NOT NULL CHECK (parsed_amount > 0),
+			parsed_description TEXT NOT NULL,
+			parsed_type TEXT NOT NULL CHECK (parsed_type IN ('despesa', 'receita')),
+			parsed_method TEXT NOT NULL DEFAULT 'outros',
+			suggested_category TEXT NOT NULL DEFAULT 'Outros',
+			suggested_account_id UUID REFERENCES accounts(id) ON DELETE SET NULL,
+			status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'dismissed')),
+			dedupe_hash TEXT NOT NULL,
+			received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			UNIQUE (user_id, dedupe_hash)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_pending_notifications_user_status ON pending_notifications (user_id, status, received_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS user_inbox_settings (
+			user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+			inbox_token TEXT NOT NULL UNIQUE,
+			capture_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+			enabled_banks JSONB NOT NULL DEFAULT '[]'::jsonb,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
 	)
 }
 

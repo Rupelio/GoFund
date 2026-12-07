@@ -84,6 +84,19 @@ func (a *Auth) parseToken(raw string) (*tokenClaims, error) {
 	return claims, nil
 }
 
+// VerifyToken validates a raw JWT string and returns the authenticated user.
+func (a *Auth) VerifyToken(raw string) (domain.CurrentUser, error) {
+	claims, err := a.parseToken(strings.TrimSpace(raw))
+	if err != nil {
+		return domain.CurrentUser{}, err
+	}
+	return domain.CurrentUser{
+		ID:    claims.UserID,
+		Email: claims.Email,
+		Name:  claims.Name,
+	}, nil
+}
+
 // Middleware returns an HTTP middleware that validates Bearer tokens
 // and injects the authenticated user into the request context.
 func (a *Auth) Middleware(next http.Handler) http.Handler {

@@ -3,6 +3,24 @@ import { useAuthStore } from '../stores/auth.js'
 
 const routes = [
   {
+    path: '/apresentacao',
+    name: 'landing',
+    component: () => import('../views/LandingView.vue'),
+    meta: { public: true },
+  },
+  {
+    path: '/privacidade',
+    name: 'privacy',
+    component: () => import('../views/PrivacyView.vue'),
+    meta: { public: true },
+  },
+  {
+    path: '/termos',
+    name: 'terms',
+    component: () => import('../views/TermsView.vue'),
+    meta: { public: true },
+  },
+  {
     path: '/login',
     name: 'login',
     component: () => import('../views/LoginView.vue'),
@@ -29,12 +47,12 @@ const routes = [
   {
     path: '/',
     component: () => import('../layouts/DashboardLayout.vue'),
-    meta: { requiresAuth: true },
     children: [
       {
         path: '',
         name: 'dashboard',
         component: () => import('../views/DashboardView.vue'),
+        meta: { publicRoot: true },
       },
       {
         path: 'assistente',
@@ -45,46 +63,55 @@ const routes = [
         path: 'transactions',
         name: 'transactions',
         component: () => import('../views/TransactionsView.vue'),
+        meta: { requiresAuth: true },
       },
       {
         path: 'accounts',
         name: 'accounts',
         component: () => import('../views/AccountsView.vue'),
+        meta: { requiresAuth: true },
       },
       {
         path: 'budgets',
         name: 'budgets',
         component: () => import('../views/BudgetsView.vue'),
+        meta: { requiresAuth: true },
       },
       {
         path: 'goals',
         name: 'goals',
         component: () => import('../views/GoalsView.vue'),
+        meta: { requiresAuth: true },
       },
       {
         path: 'investments',
         name: 'investments',
         component: () => import('../views/InvestmentsView.vue'),
+        meta: { requiresAuth: true },
       },
       {
         path: 'projection',
         name: 'projection',
         component: () => import('../views/ProjectionView.vue'),
+        meta: { requiresAuth: true },
       },
       {
         path: 'reports',
         name: 'reports',
         component: () => import('../views/ReportsView.vue'),
+        meta: { requiresAuth: true },
       },
       {
         path: 'installments',
         name: 'installments',
         component: () => import('../views/InstallmentsView.vue'),
+        meta: { requiresAuth: true },
       },
       {
         path: 'settings',
         name: 'settings',
         component: () => import('../views/SettingsView.vue'),
+        meta: { requiresAuth: true },
       },
     ],
   },
@@ -94,6 +121,9 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+  scrollBehavior() {
+    return { top: 0 }
+  },
 })
 
 router.beforeEach((to) => {

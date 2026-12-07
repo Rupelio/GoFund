@@ -134,8 +134,68 @@
         </section>
       </div>
 
-      <!-- RIGHT COLUMN: AI Assistant Tip + Budget Capsules + Alerts + Category Donut -->
+      <!-- RIGHT COLUMN: Captured Mobile Inbox + AI Assistant Tip + Budget Capsules + Alerts + Category Donut -->
       <div class="v2-dash-col">
+        <!-- Gastos capturados do celular (Caixa de Entrada) -->
+        <section class="v2-card v2-inbox-card">
+          <div class="v2-card-head" style="margin-bottom:0.75rem">
+            <div style="display:flex;align-items:center;gap:0.5rem">
+              <AppIcon name="bell" :size="16" class="v2-tone-primary" />
+              <h2 class="v2-card-title">Gastos capturados do celular</h2>
+            </div>
+            <span v-if="data.inboxCount > 0" class="v2-badge primary">{{ data.inboxCount }} pendente(s)</span>
+            <button v-else type="button" class="v2-btn sm" @click="data.simulateInboxNotification()">
+              <AppIcon name="bell" :size="13" />
+              <span>Simular captura</span>
+            </button>
+          </div>
+
+          <template v-if="data.inboxItems.length">
+            <div class="v2-inbox-item">
+              <div class="v2-inbox-item-top">
+                <span class="v2-inbox-src">{{ data.inboxItems[0].sourceApp }} • {{ getMethodLabel(data.inboxItems[0].parsedMethod) }}</span>
+                <strong class="v2-mono v2-tone-red">{{ formatCurrency(data.inboxItems[0].parsedAmount) }}</strong>
+              </div>
+              <p class="v2-inbox-desc">{{ data.inboxItems[0].parsedDescription }}</p>
+              <div class="v2-inbox-actions">
+                <button
+                  type="button"
+                  class="v2-btn primary sm"
+                  @click="quickConfirmInbox(data.inboxItems[0])"
+                >
+                  <AppIcon name="check" :size="13" />
+                  <span>Confirmar {{ data.inboxItems[0].suggestedCategory }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="v2-btn soft-primary sm"
+                  @click="data.activeInboxItem = data.inboxItems[0]"
+                >
+                  <AppIcon name="mic" :size="13" />
+                  <span>Classificar / Voz</span>
+                </button>
+                <button
+                  type="button"
+                  class="v2-icon-btn"
+                  title="Ignorar"
+                  aria-label="Ignorar notificação"
+                  @click="data.dismissInboxItem(data.inboxItems[0].id)"
+                >
+                  <AppIcon name="x" :size="14" />
+                </button>
+              </div>
+            </div>
+            <p v-if="data.inboxCount > 1" class="v2-inbox-more">
+              + {{ data.inboxCount - 1 }} outra(s) compra(s) aguardando classificação
+            </p>
+          </template>
+          <p v-else class="v2-inbox-empty">
+            Nenhuma compra pendente. Ative bancos em
+            <button type="button" class="v2-inline-link" @click="router.push({ name: 'settings' })">Configurações</button>
+            ou clique em <strong>Simular captura</strong>.
+          </p>
+        </section>
+
         <!-- Dica do Assistente GoFund -->
         <section class="v2-card v2-ai-tip-card">
           <div class="v2-ai-tip-head">
@@ -379,6 +439,22 @@ function openNewTx() {
   router.push({ name: 'transactions' })
 }
 
+async function quickConfirmInbox(notif) {
+  if (!notif) return
+  if (notif.isLocalDemo) {
+    data.activeInboxItem = notif
+    return
+  }
+  await data.confirmInboxItem(notif.id, {
+    description: notif.parsedDescription,
+    amount: notif.parsedAmount,
+    category: notif.suggestedCategory || 'Outros',
+    type: notif.parsedType || 'despesa',
+    method: notif.parsedMethod || 'credito',
+    accountId: notif.suggestedAccountId || '',
+  })
+}
+
 // ── Dismissible Alerts (ZERO emojis) ──────────────────
 function loadDismissed() {
   try {
@@ -600,6 +676,23 @@ onMounted(renderAllCharts)
   background: linear-gradient(135deg, var(--v2-primary-soft) 0%, var(--v2-surface) 100%);
   border-color: var(--v2-primary-border);
 }
+.v2-inbox-card { border-color: var(--v2-primary-border); }
+.v2-inbox-item {
+  background: var(--v2-surface-2);
+  border: 1px solid var(--v2-border);
+  border-radius: 12px;
+  padding: 0.8rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.v2-inbox-item-top { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.v2-inbox-src { font-size: 0.74rem; font-weight: 700; color: var(--v2-text-3); }
+.v2-inbox-desc { margin: 0; font-size: 0.9rem; font-weight: 800; color: var(--v2-text); }
+.v2-inbox-actions { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; margin-top: 0.2rem; }
+.v2-inbox-more { margin: 0.55rem 0 0; font-size: 0.76rem; color: var(--v2-text-3); }
+.v2-inbox-empty { margin: 0; font-size: 0.82rem; color: var(--v2-text-3); line-height: 1.5; }
+.v2-inline-link { border: 0; background: transparent; padding: 0; color: var(--v2-primary); font-weight: 700; cursor: pointer; font-family: inherit; font-size: inherit; }
 .v2-ai-tip-head {
   display: flex;
   align-items: center;

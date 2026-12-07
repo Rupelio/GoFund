@@ -3,8 +3,9 @@ import { ref, computed } from 'vue'
 import { useAuthStore } from './auth.js'
 import { useAppStore } from './app.js'
 import { transactionsApi } from '../api/transactions.js'
-import { budgetsApi, goalsApi, accountsApi, categoriesApi, projectionApi, summaryApi, investmentsApi, marketRatesApi } from '../api/resources.js'
+import { budgetsApi, goalsApi, accountsApi, categoriesApi, projectionApi, summaryApi, investmentsApi, marketRatesApi, inboxApi, profileApi } from '../api/resources.js'
 import { fetchBootstrap } from '../api/bootstrap.js'
+import { syncNativeNotificationConfig } from '../services/nativeNotifications.js'
 import {
   normalizeTransaction, normalizeBudget, normalizeGoal, normalizeProjection,
   isValidTransaction, isValidBudget, isValidGoal,
@@ -57,6 +58,24 @@ export const useDataStore = defineStore('data', () => {
   const projection = ref(normalizeProjection({}))
   const marketRates = ref(null)
   const marketRatesLoading = ref(false)
+  const inboxItems = ref([])
+  const inboxSettings = ref(null)
+  const supportedBanks = ref([
+    { id: 'nubank', name: 'Nubank', packageName: 'com.nu.production' },
+    { id: 'inter', name: 'Banco Inter', packageName: 'br.com.intermedium' },
+    { id: 'itau', name: 'Itaú', packageName: 'com.itau' },
+    { id: 'bradesco', name: 'Bradesco', packageName: 'com.bradesco' },
+    { id: 'santander', name: 'Santander', packageName: 'com.santander.app' },
+    { id: 'bb', name: 'Banco do Brasil', packageName: 'br.com.bb.android' },
+    { id: 'caixa', name: 'Caixa', packageName: 'br.com.gabba.Caixa' },
+    { id: 'c6', name: 'C6 Bank', packageName: 'com.c6bank.app' },
+    { id: 'mercadopago', name: 'Mercado Pago', packageName: 'com.mercadopago.wallet' },
+    { id: 'picpay', name: 'PicPay', packageName: 'com.picpay' },
+    { id: 'xp', name: 'XP', packageName: 'br.com.xp.carteira' },
+    { id: 'btg', name: 'BTG Pactual', packageName: 'com.btg.pactual.banking' },
+  ])
+  const activeInboxItem = ref(null)
+  const inboxCount = computed(() => inboxItems.value.length)
   const importSnapshotTransactions = ref([])
   const csvSourceMapVersion = ref(0)
   const loading = ref(false)
@@ -2432,6 +2451,187 @@ export const useDataStore = defineStore('data', () => {
     return marketRates.value
   }
 
+  // ── Mobile Notification Inbox ──────────────────────────
+  function syncNativeBridgeFromSettings(settingsObj) {
+    if (!auth.token || !settingsObj) return
+    const enabledIds = Array.isArray(settingsObj.enabledBanks) ? settingsObj.enabledBanks : []
+    const pkgs = supportedBanks.value
+      .filter(b => enabledIds.includes(b.id) && b.packageName)
+      .map(b => b.packageName)
+    syncNativeNotificationConfig({
+      token: auth.token,
+      enabledPackages: pkgs,
+      captureEnabled: settingsObj.captureEnabled !== false,
+    })
+  }
+
+  async function fetchInbox() {
+    if (!auth.token) return []
+    try {
+      const res = await inboxApi.list(auth.token)
+      inboxItems.value = Array.isArray(res?.items) ? res.items : []
+    } catch {
+      // Silently tolerate older remote API before redeploy
+    }
+    return inboxItems.value
+  }
+
+  async function confirmInboxItem(id, payload) {
+    const existing = inboxItems.value.find(i => i.id === id)
+    if (existing?.isLocalDemo) {
+      const today = new Date().toISOString().slice(0, 10)
+      const ok = await saveTransaction({
+        type: payload?.type || existing.parsedType || 'despesa',
+        description: payload?.description || existing.parsedDescription || 'Compra capturada',
+        category: payload?.category || existing.suggestedCategory || 'Outros',
+        amount: Number(payload?.amount || existing.parsedAmount || 0),
+        date: payload?.date || today,
+        method: payload?.method || existing.parsedMethod || 'credito',
+        accountId: payload?.accountId || existing.suggestedAccountId || '',
+        recurrence: 'unico',
+        recurrenceEnd: '',
+        notes: `Capturado via ${existing.sourceApp || 'Notificação'}`,
+      })
+      if (ok) {
+        inboxItems.value = inboxItems.value.filter(i => i.id !== id)
+        if (activeInboxItem.value?.id === id) activeInboxItem.value = null
+      }
+      return ok
+    }
+    try {
+      const res = await inboxApi.confirm(auth.token, id, payload)
+      if (res?.transaction) {
+        transactions.value.push(normalizeTransaction(res.transaction))
+      }
+      inboxItems.value = inboxItems.value.filter(i => i.id !== id)
+      if (activeInboxItem.value?.id === id) activeInboxItem.value = null
+      app.showMessage('Gasto registrado com sucesso no extrato.', 'success')
+      return true
+    } catch (e) {
+      app.showMessage(`Falha ao registrar gasto capturado. (${e.message || ''})`, 'error')
+      return false
+    }
+  }
+
+  async function dismissInboxItem(id) {
+    const existing = inboxItems.value.find(i => i.id === id)
+    if (existing?.isLocalDemo) {
+      inboxItems.value = inboxItems.value.filter(i => i.id !== id)
+      if (activeInboxItem.value?.id === id) activeInboxItem.value = null
+      app.showMessage('Notificação ignorada.', 'info')
+      return true
+    }
+    try {
+      await inboxApi.dismiss(auth.token, id)
+      inboxItems.value = inboxItems.value.filter(i => i.id !== id)
+      if (activeInboxItem.value?.id === id) activeInboxItem.value = null
+      app.showMessage('Notificação ignorada.', 'info')
+      return true
+    } catch (e) {
+      app.showMessage(`Falha ao ignorar notificação. (${e.message || ''})`, 'error')
+      return false
+    }
+  }
+
+  async function fetchInboxSettings() {
+    if (!auth.token) return null
+    try {
+      const res = await inboxApi.getSettings(auth.token)
+      if (res?.settings) inboxSettings.value = res.settings
+      if (Array.isArray(res?.supportedBanks) && res.supportedBanks.length) {
+        supportedBanks.value = res.supportedBanks
+      }
+      syncNativeBridgeFromSettings(inboxSettings.value)
+      return inboxSettings.value
+    } catch {
+      if (!inboxSettings.value) {
+        inboxSettings.value = {
+          inboxToken: '',
+          captureEnabled: true,
+          enabledBanks: ['nubank', 'inter', 'itau', 'c6', 'mercadopago'],
+        }
+      }
+      syncNativeBridgeFromSettings(inboxSettings.value)
+      return inboxSettings.value
+    }
+  }
+
+  async function saveInboxSettings(payload) {
+    try {
+      const res = await inboxApi.updateSettings(auth.token, payload)
+      if (res) inboxSettings.value = res
+      syncNativeBridgeFromSettings(inboxSettings.value)
+      app.showMessage('Preferências de captura atualizadas.', 'success')
+      return true
+    } catch (e) {
+      // Allow local state persistence if remote API hasn't deployed /api/inbox yet
+      if (e?.status === 404) {
+        inboxSettings.value = { ...(inboxSettings.value || {}), ...payload }
+        syncNativeBridgeFromSettings(inboxSettings.value)
+        app.showMessage('Preferências salvas localmente.', 'info')
+        return true
+      }
+      app.showMessage(`Falha ao salvar preferências. (${e.message || ''})`, 'error')
+      return false
+    }
+  }
+
+  async function rotateInboxToken() {
+    try {
+      const res = await inboxApi.rotateToken(auth.token)
+      if (res) inboxSettings.value = res
+      app.showMessage('Novo token pessoal gerado.', 'success')
+      return true
+    } catch (e) {
+      app.showMessage(`Falha ao gerar novo token. (${e.message || ''})`, 'error')
+      return false
+    }
+  }
+
+  async function simulateInboxNotification() {
+    try {
+      const created = await inboxApi.simulateTest(auth.token)
+      if (created?.id) {
+        inboxItems.value = [created, ...inboxItems.value]
+        activeInboxItem.value = created
+        return created
+      }
+    } catch {
+      // Local demo preview when backend hasn't deployed /api/inbox yet
+      const localDemo = {
+        id: `demo-${Date.now()}`,
+        isLocalDemo: true,
+        sourceApp: 'Nubank',
+        rawTitle: 'Compra aprovada',
+        rawBody: 'Compra de R$ 47,90 aprovada em iFood *Restaurante Sabor no cartão de crédito.',
+        parsedAmount: 47.90,
+        parsedDescription: 'iFood *Restaurante Sabor',
+        parsedType: 'despesa',
+        parsedMethod: 'credito',
+        suggestedCategory: 'Delivery',
+        suggestedAccountId: accounts.value.find(a => a.type === 'credito')?.id || '',
+        status: 'pending',
+        receivedAt: new Date().toISOString(),
+      }
+      inboxItems.value = [localDemo, ...inboxItems.value]
+      activeInboxItem.value = localDemo
+      return localDemo
+    }
+    return null
+  }
+
+  async function deleteMyAccount(password) {
+    try {
+      await profileApi.deleteAccount(auth.token, password)
+      auth.logout()
+      app.showMessage('Sua conta e todos os seus dados foram excluídos permanentemente.', 'info')
+      return true
+    } catch (e) {
+      app.showMessage(e.message || 'Não foi possível excluir a conta. Verifique sua senha.', 'error')
+      return false
+    }
+  }
+
   // ── Password Change ────────────────────────────────────
   async function changePassword(currentPassword, newPassword) {
     const { authApi } = await import('../api/auth.js')
@@ -2457,6 +2657,7 @@ export const useDataStore = defineStore('data', () => {
     // state
     transactions, budgets, goals, accounts, categories, investmentAssets, projection,
     marketRates, marketRatesLoading,
+    inboxItems, inboxCount, inboxSettings, supportedBanks, activeInboxItem,
     loading, importSnapshotTransactions,
     // editing
     editingTransactionId, editingBudgetId, editingGoalId, editingAccountId, editingCategoryId,
@@ -2477,6 +2678,8 @@ export const useDataStore = defineStore('data', () => {
     getCsvSyncMonthlyRates, setCsvSyncMonthlyRates,
     getCsvInvestmentRules, setCsvInvestmentRules,
     saveProjection, buildProjectionModel, fetchMarketRates,
+    fetchInbox, confirmInboxItem, dismissInboxItem, fetchInboxSettings, saveInboxSettings, rotateInboxToken, simulateInboxNotification,
+    deleteMyAccount,
     sendMonthlySummary, exportCsv,
     parseTransactionsFromCsv, buildExistingFingerprints, buildImportPreview,
     importCsvCore, importCsvBatchCore, executeImport, executeImportJob, undoImportBatch, refreshSnapshot, autoPairInternalTransfers,
