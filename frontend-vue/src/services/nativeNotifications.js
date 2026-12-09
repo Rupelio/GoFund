@@ -76,18 +76,33 @@ export async function scanActiveNativeNotifications() {
   if (!isNativeAndroid()) return { connected: false, scanned: 0 }
   try {
     const res = await BankNotificationBridge.scanActiveNotifications()
-    return { connected: Boolean(res?.connected), scanned: Number(res?.scanned || 0) }
+    return {
+      connected: Boolean(res?.connected),
+      scanned: Number(res?.scanned || 0),
+      pendingQueue: Number(res?.pendingQueue || 0),
+    }
   } catch {
-    return { connected: false, scanned: 0 }
+    return { connected: false, scanned: 0, pendingQueue: 0 }
   }
 }
 
-export async function syncNativeNotificationConfig({ token, enabledPackages, captureEnabled = true } = {}) {
+export async function flushPendingNativeNotifications() {
+  if (!isNativeAndroid()) return { ok: false, pendingBefore: 0 }
+  try {
+    const res = await BankNotificationBridge.flushPendingQueue()
+    return { ok: Boolean(res?.ok), pendingBefore: Number(res?.pendingBefore || 0) }
+  } catch {
+    return { ok: false, pendingBefore: 0 }
+  }
+}
+
+export async function syncNativeNotificationConfig({ token, inboxToken, enabledPackages, captureEnabled = true } = {}) {
   if (!isNativeAndroid()) return false
   try {
     const apiBase = (import.meta.env.VITE_API_URL || 'https://gestao-api.fly.dev').replace(/\/+$/, '')
     await BankNotificationBridge.configure({
       token: String(token || ''),
+      inboxToken: String(inboxToken || ''),
       apiBase,
       enabledPackages: Array.isArray(enabledPackages) ? enabledPackages : [],
       captureEnabled: Boolean(captureEnabled),
@@ -103,6 +118,7 @@ export async function clearNativeNotificationConfig() {
   try {
     await BankNotificationBridge.configure({
       token: '',
+      inboxToken: '',
       apiBase: 'https://gestao-api.fly.dev',
       enabledPackages: [],
       captureEnabled: false,

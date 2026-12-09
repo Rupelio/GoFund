@@ -67,10 +67,23 @@ public class BankNotificationPlugin extends Plugin {
 
     @PluginMethod
     public void scanActiveNotifications(PluginCall call) {
+        BankNotificationListener.flushPendingQueue(getContext());
         int count = BankNotificationListener.scanActiveBankNotifications();
         JSObject res = new JSObject();
         res.put("connected", count >= 0);
         res.put("scanned", Math.max(0, count));
+        res.put("pendingQueue", BankNotificationListener.getPendingQueueCount(getContext()));
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void flushPendingQueue(PluginCall call) {
+        Context ctx = getContext();
+        int before = BankNotificationListener.getPendingQueueCount(ctx);
+        BankNotificationListener.flushPendingQueue(ctx);
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        res.put("pendingBefore", before);
         call.resolve(res);
     }
 
@@ -83,12 +96,15 @@ public class BankNotificationPlugin extends Plugin {
         );
         Set<String> pkgs = prefs.getStringSet(BankNotificationListener.KEY_PACKAGES, null);
         String token = prefs.getString(BankNotificationListener.KEY_TOKEN, "");
+        String inboxToken = prefs.getString(BankNotificationListener.KEY_INBOX_TOKEN, "");
 
         JSObject res = new JSObject();
         res.put("granted", isAccessGranted(ctx));
         res.put("connected", prefs.getBoolean(BankNotificationListener.KEY_CONNECTED, false));
         res.put("captureEnabled", prefs.getBoolean(BankNotificationListener.KEY_ENABLED, false));
-        res.put("hasToken", token != null && !token.trim().isEmpty());
+        res.put("hasToken", (inboxToken != null && !inboxToken.trim().isEmpty()) || (token != null && !token.trim().isEmpty()));
+        res.put("hasInboxToken", inboxToken != null && !inboxToken.trim().isEmpty());
+        res.put("pendingQueue", BankNotificationListener.getPendingQueueCount(ctx));
         res.put("packageCount", pkgs != null ? pkgs.size() : 0);
         res.put("eventsSeen", prefs.getInt(BankNotificationListener.KEY_EVENTS_SEEN, 0));
         res.put("lastPkg", prefs.getString(BankNotificationListener.KEY_LAST_PKG, ""));
@@ -101,6 +117,7 @@ public class BankNotificationPlugin extends Plugin {
     @PluginMethod
     public void configure(PluginCall call) {
         String token = call.getString("token", "");
+        String inboxToken = call.getString("inboxToken", "");
         String apiBase = call.getString("apiBase", "https://gestao-api.fly.dev");
         boolean captureEnabled = Boolean.TRUE.equals(call.getBoolean("captureEnabled", false));
         JSArray packagesArr = call.getArray("enabledPackages");
@@ -127,13 +144,17 @@ public class BankNotificationPlugin extends Plugin {
         );
         prefs.edit()
             .putString(BankNotificationListener.KEY_TOKEN, token != null ? token : "")
+            .putString(BankNotificationListener.KEY_INBOX_TOKEN, inboxToken != null ? inboxToken : "")
             .putString(BankNotificationListener.KEY_API_BASE, apiBase != null ? apiBase : "https://gestao-api.fly.dev")
             .putBoolean(BankNotificationListener.KEY_ENABLED, captureEnabled)
             .putStringSet(BankNotificationListener.KEY_PACKAGES, packageSet)
             .apply();
 
-        if (captureEnabled && token != null && !token.trim().isEmpty()) {
+        boolean hasAnyAuth = (inboxToken != null && !inboxToken.trim().isEmpty())
+            || (token != null && !token.trim().isEmpty());
+        if (captureEnabled && hasAnyAuth) {
             tryRequestRebind(ctx);
+            BankNotificationListener.flushPendingQueue(ctx);
         }
 
         JSObject res = new JSObject();

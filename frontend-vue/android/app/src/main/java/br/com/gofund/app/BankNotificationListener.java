@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -15,6 +16,7 @@ import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.OutputStream;
@@ -35,11 +37,16 @@ import java.util.concurrent.Executors;
  * Listens strictly to whitelisted Brazilian bank apps when explicitly authorized
  * by the user. Personal messaging apps (WhatsApp, SMS, social media) are ignored
  * locally on-device and never read or transmitted.
+ *
+ * Uses permanent X-Inbox-Token authentication (with JWT fallback) and persists
+ * failed background deliveries into a local retry queue so notifications arriving
+ * during Doze, network switches, or backend cold-starts are never lost.
  */
 public class BankNotificationListener extends NotificationListenerService {
     private static final String TAG = "GoFundBankListener";
     public static final String PREFS_NAME = "gofund_bank_capture";
     public static final String KEY_TOKEN = "jwt_token";
+    public static final String KEY_INBOX_TOKEN = "inbox_token";
     public static final String KEY_API_BASE = "api_base";
     public static final String KEY_ENABLED = "capture_enabled";
     public static final String KEY_PACKAGES = "enabled_packages";
@@ -49,7 +56,9 @@ public class BankNotificationListener extends NotificationListenerService {
     public static final String KEY_LAST_STATUS = "last_event_status";
     public static final String KEY_LAST_TIME = "last_event_time";
     public static final String KEY_LAST_PREVIEW = "last_event_preview";
+    public static final String KEY_PENDING_QUEUE = "pending_inbox_queue";
     private static final String CHANNEL_ID = "gofund_inbox";
+    private static final int MAX_QUEUE_SIZE = 50;
 
     private static final Set<String> HARDCODED_BANK_WHITELIST = new HashSet<>(Arrays.asList(
         "com.nu.production",
@@ -75,7 +84,8 @@ public class BankNotificationListener extends NotificationListenerService {
         "com.btg.pactual.digital.mobile"
     ));
 
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private static final Object QUEUE_LOCK = new Object();
+    private static final ExecutorService SHARED_EXECUTOR = Executors.newSingleThreadExecutor();
     private static volatile BankNotificationListener activeInstance;
 
     public static int scanActiveBankNotifications() {
@@ -98,6 +108,25 @@ public class BankNotificationListener extends NotificationListenerService {
         }
     }
 
+    public static int getPendingQueueCount(Context ctx) {
+        if (ctx == null) return 0;
+        synchronized (QUEUE_LOCK) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                JSONArray arr = new JSONArray(prefs.getString(KEY_PENDING_QUEUE, "[]"));
+                return arr.length();
+            } catch (Exception e) {
+                return 0;
+            }
+        }
+    }
+
+    public static void flushPendingQueue(Context ctx) {
+        if (ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext();
+        SHARED_EXECUTOR.execute(() -> flushPendingQueueSync(appCtx));
+    }
+
     @Override
     public void onListenerConnected() {
         super.onListenerConnected();
@@ -107,6 +136,15 @@ public class BankNotificationListener extends NotificationListenerService {
             .putBoolean(KEY_CONNECTED, true)
             .apply();
         Log.i(TAG, "BankNotificationListener connected to Android NotificationManager");
+        // Flush any queued items from Doze/offline and check active bank notifications on reconnect
+        flushPendingQueue(getApplicationContext());
+        SHARED_EXECUTOR.execute(() -> {
+            try {
+                scanActiveBankNotifications();
+            } catch (Exception ignored) {
+                // Ignore transient scan errors on bind
+            }
+        });
     }
 
     @Override
@@ -120,16 +158,36 @@ public class BankNotificationListener extends NotificationListenerService {
             .putBoolean(KEY_CONNECTED, false)
             .apply();
         Log.w(TAG, "BankNotificationListener disconnected");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                requestRebind(new ComponentName(this, BankNotificationListener.class));
+            } catch (Exception ignored) {
+                // System will rebind when permitted
+            }
+        }
     }
 
-    private void recordDiagnostic(String pkg, String status, String preview) {
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                requestRebind(new ComponentName(this, BankNotificationListener.class));
+            } catch (Exception ignored) {
+                // Keep service bound even when task is swiped away on MIUI/HyperOS
+            }
+        }
+    }
+
+    private static void recordDiagnosticStatic(Context ctx, String pkg, String status, String preview) {
+        if (ctx == null) return;
         try {
-            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             int seen = prefs.getInt(KEY_EVENTS_SEEN, 0) + 1;
             SimpleDateFormat fmt = new SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault());
             String safePreview = preview == null ? "" : (preview.length() > 90 ? preview.substring(0, 90) + "..." : preview);
             prefs.edit()
-                .putBoolean(KEY_CONNECTED, true)
+                .putBoolean(KEY_CONNECTED, activeInstance != null || prefs.getBoolean(KEY_CONNECTED, false))
                 .putInt(KEY_EVENTS_SEEN, seen)
                 .putString(KEY_LAST_PKG, pkg != null ? pkg : "")
                 .putString(KEY_LAST_STATUS, status != null ? status : "")
@@ -144,6 +202,7 @@ public class BankNotificationListener extends NotificationListenerService {
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null) return;
+        activeInstance = this;
         final String pkg = sbn.getPackageName();
         if (pkg == null || !HARDCODED_BANK_WHITELIST.contains(pkg)) {
             return;
@@ -178,18 +237,19 @@ public class BankNotificationListener extends NotificationListenerService {
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         if (!prefs.getBoolean(KEY_ENABLED, false)) {
-            recordDiagnostic(pkg, "captura_desativada_no_app", title + ": " + body);
+            recordDiagnosticStatic(this, pkg, "captura_desativada_no_app", title + ": " + body);
             return;
         }
-        final String token = prefs.getString(KEY_TOKEN, "");
-        if (token == null || token.trim().isEmpty()) {
-            recordDiagnostic(pkg, "sem_token_login", title + ": " + body);
+        final String inboxToken = prefs.getString(KEY_INBOX_TOKEN, "");
+        final String jwtToken = prefs.getString(KEY_TOKEN, "");
+        if ((inboxToken == null || inboxToken.trim().isEmpty()) && (jwtToken == null || jwtToken.trim().isEmpty())) {
+            recordDiagnosticStatic(this, pkg, "sem_token_login", title + ": " + body);
             return;
         }
 
         Set<String> enabledPackages = prefs.getStringSet(KEY_PACKAGES, null);
         if (enabledPackages != null && !enabledPackages.isEmpty() && !enabledPackages.contains(pkg)) {
-            recordDiagnostic(pkg, "banco_desmarcado_na_whitelist", title);
+            recordDiagnosticStatic(this, pkg, "banco_desmarcado_na_whitelist", title);
             return;
         }
 
@@ -209,7 +269,7 @@ public class BankNotificationListener extends NotificationListenerService {
             || combinedLower.contains("pre-aprovad");
 
         if (isNoisePromo) {
-            recordDiagnostic(pkg, "ignorado_alerta_ou_promo", title);
+            recordDiagnosticStatic(this, pkg, "ignorado_alerta_ou_promo", title);
             return;
         }
 
@@ -228,29 +288,159 @@ public class BankNotificationListener extends NotificationListenerService {
             || combinedLower.contains("credito");
 
         if (!looksFinancial) {
-            recordDiagnostic(pkg, "ignorado_sem_valor_financeiro", title);
+            recordDiagnosticStatic(this, pkg, "ignorado_sem_valor_financeiro", title);
             return;
         }
 
-        final String apiBase = prefs.getString(KEY_API_BASE, "https://gestao-api.fly.dev");
         final long postTime = sbn.getPostTime() > 0 ? sbn.getPostTime() : System.currentTimeMillis();
         final String finalBody = body;
+        final Context appCtx = getApplicationContext();
 
-        executor.execute(() -> sendToGoFundApi(apiBase, token, pkg, title, finalBody, postTime));
+        SHARED_EXECUTOR.execute(() -> {
+            // First try flushing older queued items if any
+            flushPendingQueueSync(appCtx);
+            int status = sendWithRetry(appCtx, pkg, title, finalBody, postTime);
+            if (status == HttpURLConnection.HTTP_CREATED) {
+                showClassifyNotificationStatic(appCtx, title, finalBody);
+            } else if (shouldQueueForRetry(status)) {
+                enqueuePendingItem(appCtx, pkg, title, finalBody, postTime);
+            }
+        });
     }
 
-    private void sendToGoFundApi(String apiBase, String token, String pkg, String title, String body, long postTimeMs) {
+    private static boolean shouldQueueForRetry(int httpStatus) {
+        // Queue on network error (-1), auth error (401 until next app sync), rate limit (429), or server 5xx
+        return httpStatus < 0 || httpStatus == 401 || httpStatus == 408 || httpStatus == 429 || httpStatus >= 500;
+    }
+
+    private static void enqueuePendingItem(Context ctx, String pkg, String title, String body, long postTimeMs) {
+        synchronized (QUEUE_LOCK) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                JSONArray arr = new JSONArray(prefs.getString(KEY_PENDING_QUEUE, "[]"));
+                long minuteBucket = postTimeMs / 60000L;
+                String key = pkg + "|" + title + "|" + body + "|" + minuteBucket;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject existing = arr.optJSONObject(i);
+                    if (existing != null && key.equals(existing.optString("k", ""))) {
+                        return; // Already queued
+                    }
+                }
+                JSONObject item = new JSONObject();
+                item.put("k", key);
+                item.put("pkg", pkg);
+                item.put("title", title);
+                item.put("body", body);
+                item.put("postTime", postTimeMs);
+                arr.put(item);
+
+                // Cap queue size by keeping most recent items
+                while (arr.length() > MAX_QUEUE_SIZE) {
+                    JSONArray trimmed = new JSONArray();
+                    for (int i = 1; i < arr.length(); i++) {
+                        trimmed.put(arr.get(i));
+                    }
+                    arr = trimmed;
+                }
+                prefs.edit().putString(KEY_PENDING_QUEUE, arr.toString()).apply();
+            } catch (Exception e) {
+                Log.w(TAG, "Failed enqueuing pending bank notification", e);
+            }
+        }
+    }
+
+    private static void flushPendingQueueSync(Context ctx) {
+        JSONArray snapshot;
+        synchronized (QUEUE_LOCK) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                snapshot = new JSONArray(prefs.getString(KEY_PENDING_QUEUE, "[]"));
+            } catch (Exception e) {
+                return;
+            }
+        }
+        if (snapshot.length() == 0) return;
+
+        JSONArray remaining = new JSONArray();
+        boolean networkBlocked = false;
+        for (int i = 0; i < snapshot.length(); i++) {
+            JSONObject item = snapshot.optJSONObject(i);
+            if (item == null) continue;
+            if (networkBlocked) {
+                remaining.put(item);
+                continue;
+            }
+            String pkg = item.optString("pkg", "");
+            String title = item.optString("title", "");
+            String body = item.optString("body", "");
+            long postTime = item.optLong("postTime", System.currentTimeMillis());
+
+            int status = sendOnce(ctx, pkg, title, body, postTime);
+            if (status == HttpURLConnection.HTTP_CREATED) {
+                showClassifyNotificationStatic(ctx, title, body);
+            } else if (shouldQueueForRetry(status)) {
+                remaining.put(item);
+                if (status < 0 || status == 401) {
+                    // Stop hammering while offline or awaiting token sync
+                    networkBlocked = true;
+                }
+            }
+            // HTTP 200 (duplicate), 400, 422 are terminal and dropped cleanly from queue
+        }
+
+        synchronized (QUEUE_LOCK) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit().putString(KEY_PENDING_QUEUE, remaining.toString()).apply();
+            } catch (Exception ignored) {
+                // Ignore save error
+            }
+        }
+    }
+
+    private static int sendWithRetry(Context ctx, String pkg, String title, String body, long postTimeMs) {
+        int status = sendOnce(ctx, pkg, title, body, postTimeMs);
+        if (!shouldQueueForRetry(status) || status == 401) {
+            return status;
+        }
+        // Second attempt after short pause (handles Fly.io wake-up or brief Wi-Fi/4G handoff)
+        try {
+            Thread.sleep(3500L);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return status;
+        }
+        return sendOnce(ctx, pkg, title, body, postTimeMs);
+    }
+
+    private static int sendOnce(Context ctx, String pkg, String title, String body, long postTimeMs) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String apiBase = prefs.getString(KEY_API_BASE, "https://gestao-api.fly.dev");
+        String inboxToken = prefs.getString(KEY_INBOX_TOKEN, "");
+        String jwtToken = prefs.getString(KEY_TOKEN, "");
+
+        if ((inboxToken == null || inboxToken.trim().isEmpty()) && (jwtToken == null || jwtToken.trim().isEmpty())) {
+            recordDiagnosticStatic(ctx, pkg, "sem_token_login", title);
+            return 401;
+        }
+
         HttpURLConnection conn = null;
         try {
             String base = apiBase.endsWith("/") ? apiBase.substring(0, apiBase.length() - 1) : apiBase;
             URL url = new URL(base + "/api/inbox/ingest");
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(12000);
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(20000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("Authorization", "Bearer " + token);
+
+            // Prefer permanent X-Inbox-Token (never expires in background); keep Bearer JWT as fallback
+            if (inboxToken != null && !inboxToken.trim().isEmpty()) {
+                conn.setRequestProperty("X-Inbox-Token", inboxToken.trim());
+            } else {
+                conn.setRequestProperty("Authorization", "Bearer " + jwtToken.trim());
+            }
 
             SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
             iso.setTimeZone(TimeZone.getTimeZone("UTC"));
@@ -268,13 +458,12 @@ public class BankNotificationListener extends NotificationListenerService {
             }
 
             int status = conn.getResponseCode();
-            recordDiagnostic(pkg, "HTTP " + status, title + " — " + body);
-            if (status == HttpURLConnection.HTTP_CREATED) {
-                showClassifyNotification(title, body);
-            }
+            recordDiagnosticStatic(ctx, pkg, "HTTP " + status, title + " — " + body);
+            return status;
         } catch (Exception e) {
             Log.w(TAG, "Failed to forward bank notification to GoFund API", e);
-            recordDiagnostic(pkg, "erro_rede: " + e.getClass().getSimpleName(), title);
+            recordDiagnosticStatic(ctx, pkg, "fila_offline: " + e.getClass().getSimpleName(), title);
+            return -1;
         } finally {
             if (conn != null) {
                 conn.disconnect();
@@ -282,9 +471,9 @@ public class BankNotificationListener extends NotificationListenerService {
         }
     }
 
-    private void showClassifyNotification(String title, String body) {
+    private static void showClassifyNotificationStatic(Context ctx, String title, String body) {
         try {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -297,16 +486,16 @@ public class BankNotificationListener extends NotificationListenerService {
                 nm.createNotificationChannel(ch);
             }
 
-            Intent openIntent = new Intent(this, MainActivity.class);
+            Intent openIntent = new Intent(ctx, MainActivity.class);
             openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 flags |= PendingIntent.FLAG_IMMUTABLE;
             }
-            PendingIntent pi = PendingIntent.getActivity(this, 1001, openIntent, flags);
+            PendingIntent pi = PendingIntent.getActivity(ctx, 1001, openIntent, flags);
 
             String preview = body.isEmpty() ? title : body;
-            NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("Nova movimentação capturada pelo GoFund")
                 .setContentText(preview)
@@ -327,6 +516,5 @@ public class BankNotificationListener extends NotificationListenerService {
         if (activeInstance == this) {
             activeInstance = null;
         }
-        executor.shutdownNow();
     }
 }

@@ -22,10 +22,23 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function clearAuth() {
+    const uid = user.value?.id
     token.value = ''
     user.value = null
     localStorage.removeItem('gf_token')
     localStorage.removeItem('gf_user')
+    try {
+      if (uid) localStorage.removeItem(`gf_bootstrap_cache_${uid}`)
+      localStorage.removeItem('gf_bootstrap_cache_default')
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i)
+        if (k && k.startsWith('gf_bootstrap_cache_')) {
+          localStorage.removeItem(k)
+        }
+      }
+    } catch {
+      // Ignore storage cleanup errors
+    }
     clearNativeNotificationConfig()
   }
 

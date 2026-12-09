@@ -116,10 +116,63 @@ export const useDataStore = defineStore('data', () => {
     }
   }
 
+  // ── Instant local cache (Stale-While-Revalidate) ──────
+  function getBootstrapCacheKey() {
+    return `gf_bootstrap_cache_${auth.user?.id || 'default'}`
+  }
+
+  function persistBootstrapCache() {
+    if (!auth.token) return
+    try {
+      const payload = {
+        cachedAt: Date.now(),
+        transactions: transactions.value,
+        budgets: budgets.value,
+        goals: goals.value,
+        accounts: accounts.value,
+        categories: categories.value,
+        investmentAssets: investmentAssets.value,
+        projection: projection.value,
+        inboxItems: inboxItems.value,
+        inboxSettings: inboxSettings.value,
+      }
+      localStorage.setItem(getBootstrapCacheKey(), JSON.stringify(payload))
+    } catch {
+      // Ignore storage quota errors silently
+    }
+  }
+
+  function hydrateFromCache() {
+    if (!auth.token) return false
+    try {
+      const raw = localStorage.getItem(getBootstrapCacheKey())
+      if (!raw) return false
+      const cached = JSON.parse(raw)
+      if (!cached || !Array.isArray(cached.transactions)) return false
+      transactions.value = cached.transactions.map(normalizeTransaction).filter(isValidTransaction)
+      budgets.value = (cached.budgets || []).map(normalizeBudget)
+      goals.value = (cached.goals || []).map(normalizeGoal)
+      accounts.value = Array.isArray(cached.accounts) ? cached.accounts : []
+      categories.value = Array.isArray(cached.categories) ? cached.categories : []
+      investmentAssets.value = (cached.investmentAssets || []).map(normalizeInvestmentAsset).filter(item => item.id && item.name)
+      projection.value = normalizeProjection(cached.projection || {})
+      if (Array.isArray(cached.inboxItems)) {
+        inboxItems.value = cached.inboxItems
+      }
+      if (cached.inboxSettings) {
+        inboxSettings.value = cached.inboxSettings
+        syncNativeBridgeFromSettings(inboxSettings.value)
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
   // ── Bootstrap ──────────────────────────────────────────
-  async function bootstrap() {
+  async function bootstrap({ silent = false } = {}) {
     if (!auth.token) return { ok: false, unauthorized: true, aborted: false, error: 'Sessão ausente.' }
-    loading.value = true
+    if (!silent) loading.value = true
     const reqSeq = ++snapshotSeq
     const startMutationVersion = mutationVersion
     if (activeSnapshotController) {
@@ -143,6 +196,7 @@ export const useDataStore = defineStore('data', () => {
       categories.value = data.categories || []
       investmentAssets.value = (data.investmentAssets || []).map(normalizeInvestmentAsset).filter(item => item.id && item.name)
       projection.value = normalizeProjection(data.projection || {})
+      persistBootstrapCache()
       return { ok: true, unauthorized: false, aborted: false }
     } catch (e) {
       const aborted = e?.name === 'AbortError' || controller.signal.aborted
@@ -153,7 +207,7 @@ export const useDataStore = defineStore('data', () => {
       if (activeSnapshotController === controller) {
         activeSnapshotController = null
       }
-      loading.value = false
+      if (!silent) loading.value = false
     }
   }
 
@@ -2561,6 +2615,7 @@ export const useDataStore = defineStore('data', () => {
     }
     syncNativeNotificationConfig({
       token: auth.token,
+      inboxToken: settingsObj.inboxToken || '',
       enabledPackages: pkgs,
       captureEnabled: settingsObj.captureEnabled !== false,
     })
@@ -2643,6 +2698,7 @@ export const useDataStore = defineStore('data', () => {
         supportedBanks.value = res.supportedBanks
       }
       syncNativeBridgeFromSettings(inboxSettings.value)
+      persistBootstrapCache()
       return inboxSettings.value
     } catch {
       if (!inboxSettings.value) {
@@ -2680,7 +2736,11 @@ export const useDataStore = defineStore('data', () => {
   async function rotateInboxToken() {
     try {
       const res = await inboxApi.rotateToken(auth.token)
-      if (res) inboxSettings.value = res
+      if (res) {
+        inboxSettings.value = res
+        syncNativeBridgeFromSettings(inboxSettings.value)
+        persistBootstrapCache()
+      }
       app.showMessage('Novo token pessoal gerado.', 'success')
       return true
     } catch (e) {
@@ -2767,7 +2827,7 @@ export const useDataStore = defineStore('data', () => {
     // computed
     filteredTransactions, dashboardData, investmentStats, netWorth, allCategoryNames,
     // actions
-    bootstrap, monthlyTransactions,
+    bootstrap, hydrateFromCache, persistBootstrapCache, monthlyTransactions,
     saveTransaction, deleteTransaction, deleteAllTransactions,
     saveBudget, deleteBudget,
     saveGoal, deleteGoal, addGoalContribution,

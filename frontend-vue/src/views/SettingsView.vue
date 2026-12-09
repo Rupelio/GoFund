@@ -82,7 +82,10 @@
                 Serviço: {{ nativeDiag.connected ? 'Conectado' : 'Aguardando reconexão' }}
               </span>
               <span class="v2-badge" :class="nativeDiag.hasToken && nativeDiag.captureEnabled ? 'green' : 'red'">
-                Sync: {{ nativeDiag.hasToken && nativeDiag.captureEnabled ? `Ativo (${nativeDiag.packageCount} bancos)` : 'Não sincronizado' }}
+                Sync: {{ nativeDiag.hasToken && nativeDiag.captureEnabled ? `Ativo (${nativeDiag.packageCount} bancos${nativeDiag.hasInboxToken ? ' • Token permanente' : ''})` : 'Não sincronizado' }}
+              </span>
+              <span v-if="nativeDiag.pendingQueue > 0" class="v2-badge amber">
+                Fila pendente: {{ nativeDiag.pendingQueue }}
               </span>
             </div>
             <p v-if="nativeDiag.lastTime" class="v2-diag-line v2-mono">

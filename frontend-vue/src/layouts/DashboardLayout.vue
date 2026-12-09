@@ -14,7 +14,13 @@ import OnboardingWizard from '../components/OnboardingWizard.vue'
 import AppIcon from '../components/AppIcon.vue'
 import LandingView from '../views/LandingView.vue'
 import { App as CapApp } from '@capacitor/app'
-import { isNativeAndroid, requestPostNotificationsPermission, rebindNativeNotificationListener } from '../services/nativeNotifications.js'
+import {
+  isNativeAndroid,
+  requestPostNotificationsPermission,
+  rebindNativeNotificationListener,
+  flushPendingNativeNotifications,
+  scanActiveNativeNotifications,
+} from '../services/nativeNotifications.js'
 
 const showMoreSheet = ref(false)
 const showOnboarding = ref(false)
@@ -139,20 +145,41 @@ function parseOptionalCsvBalance(value) {
   return Math.round((parsed + Number.EPSILON) * 100) / 100
 }
 
+async function syncAndroidNotificationsOnForeground() {
+  if (!isNativeAndroid() || !auth.isAuthenticated) return
+  try {
+    await rebindNativeNotificationListener()
+    await flushPendingNativeNotifications()
+    await scanActiveNativeNotifications()
+    setTimeout(() => {
+      if (auth.isAuthenticated) data.fetchInbox()
+    }, 1100)
+  } catch {
+    // Never interrupt dashboard render on native sync errors
+  }
+}
+
 async function loadInitialData() {
-  showGlobalLoader.value = true
+  const hasCache = data.hydrateFromCache()
+  showGlobalLoader.value = !hasCache
   bootstrapError.value = ''
-  const res = await data.bootstrap()
+
+  if (hasCache && isNativeAndroid()) {
+    requestPostNotificationsPermission()
+    syncAndroidNotificationsOnForeground()
+  }
+
+  const res = await data.bootstrap({ silent: hasCache })
   if (isPageUnloading || res?.aborted) {
     return
   }
   showGlobalLoader.value = false
   if (res?.ok) {
     data.fetchInbox()
-    data.fetchInboxSettings()
+    await data.fetchInboxSettings()
     if (isNativeAndroid()) {
       requestPostNotificationsPermission()
-      rebindNativeNotificationListener()
+      syncAndroidNotificationsOnForeground()
     }
     const uid = auth.user?.id || 'default'
     const alreadyDone = localStorage.getItem(`gf_onboarding_done_${uid}`) === '1'
@@ -164,6 +191,10 @@ async function loadInitialData() {
   if (res?.unauthorized) {
     auth.clearAuth()
     router.push({ name: 'login' })
+    return
+  }
+  if (hasCache) {
+    app.showMessage('Sem conexão no momento — exibindo últimos dados salvos.', 'info')
     return
   }
   bootstrapError.value = res?.error || 'Não foi possível carregar seus dados. Verifique sua conexão e tente novamente.'
@@ -193,10 +224,11 @@ onMounted(async () => {
   document.addEventListener('visibilitychange', handleVisibilityChange)
   if (isNativeAndroid()) {
     try {
-      capAppStateHandle = await CapApp.addListener('appStateChange', ({ isActive }) => {
+      capAppStateHandle = await CapApp.addListener('appStateChange', async ({ isActive }) => {
         if (isActive && auth.isAuthenticated) {
           data.fetchInbox()
-          data.fetchInboxSettings()
+          await data.fetchInboxSettings()
+          syncAndroidNotificationsOnForeground()
         }
       })
     } catch {
@@ -562,17 +594,28 @@ async function undoLastImportBatch() {
   <!-- Public Landing Page at "/" when visitor is not authenticated -->
   <LandingView v-if="isPublicLanding" />
 
-  <!-- Global Loader -->
-  <div v-else-if="showGlobalLoader" class="global-loader">
-    <div class="loader-spinner"></div>
-    <p>Carregando dados…</p>
+  <!-- Global Loader (first load without local cache) -->
+  <div v-else-if="showGlobalLoader" class="v2-global-loader" role="status" aria-live="polite">
+    <div class="v2-loader-card">
+      <div class="v2-loader-brand" aria-hidden="true">G</div>
+      <div class="v2-loader-spinner" aria-hidden="true"></div>
+      <div class="v2-loader-copy">
+        <p class="v2-loader-title">Carregando seus dados</p>
+        <p class="v2-loader-sub">Sincronizando contas, metas e lançamentos...</p>
+      </div>
+    </div>
   </div>
 
   <!-- Transient Bootstrap Error (keeps session intact) -->
-  <div v-else-if="bootstrapError" class="global-loader" role="alert">
-    <p style="max-width:420px;text-align:center;color:var(--text)">{{ bootstrapError }}</p>
-    <p style="font-size:0.85rem;color:var(--text-secondary)">Sua sessão continua ativa.</p>
-    <button class="btn primary tiny" type="button" @click="loadInitialData">Tentar novamente</button>
+  <div v-else-if="bootstrapError" class="v2-global-loader" role="alert">
+    <div class="v2-loader-card">
+      <div class="v2-loader-brand" aria-hidden="true">G</div>
+      <div class="v2-loader-copy">
+        <p class="v2-loader-title">Falha temporária de conexão</p>
+        <p class="v2-loader-sub">{{ bootstrapError }} Sua sessão continua ativa.</p>
+      </div>
+      <button class="v2-btn primary sm" type="button" @click="loadInitialData">Tentar novamente</button>
+    </div>
   </div>
 
   <template v-else>
